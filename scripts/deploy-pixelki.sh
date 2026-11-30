@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# Puts Pixelki (Pxls backend + pxls-web) on roshi-server at https://pxls.plvtuber.pl.
+# Puts Pixelki (Pxls backend + pxls-web) on roshi-server at https://pixelki.plvtuber.pl
+# (pxls.plvtuber.pl, the 2025 address, redirects there).
 # Run from this machine; it works over SSH and asks for sudo on the server for nginx.
 #
 # Usage:
@@ -9,8 +10,9 @@
 #   scripts/deploy-pixelki.sh --update   # just pull the branch and rebuild (keeps .env, config, nginx)
 #
 # Before the first run: admin -> OAuth apps -> first-party web app, client_secret_basic,
-# grants authorization_code + refresh_token, scopes "openid profile", redirect URI exactly
-#   https://pxls.plvtuber.pl/auth?client_name=OidcClient
+# grants authorization_code + refresh_token, scopes "openid profile offline_access",
+# redirect URI exactly
+#   https://pixelki.plvtuber.pl/auth?client_name=OidcClient
 # The client ID and secret are typed here, never echoed, and go straight to ~/Pxls/.env.
 #
 # Leaves the 2025 edition alone: its volumes (pxls_postgres_data, pxls_board_data) are not
@@ -20,10 +22,14 @@ set -euo pipefail
 
 HOST="roshi-server"
 BRANCH="plvtuber-2026"
-DOMAIN="pxls.plvtuber.pl"
+DOMAIN="pixelki.plvtuber.pl"
+OLD_DOMAIN="pxls.plvtuber.pl"
 WEB_PORT=4011
 EVENT_URL="https://plvtuber.pl/api/community-events/pixelki/current"
 DOCKER_ENV='set -o pipefail; export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock;'
+
+# Prompts need a terminal; under Claude Code's "!" there is none.
+INTERACTIVE=false; [ -t 0 ] && INTERACTIVE=true
 
 MODE="test"
 case "${1:-}" in
@@ -39,9 +45,15 @@ step() { echo; echo "== $*"; }
 if [ "$MODE" != "update" ]; then
     step "Pxls login client and event mode (~/Pxls/.env)"
     if ssh "$HOST" 'test -s ~/Pxls/.env'; then
-        read -rp "~/Pxls/.env already exists. Replace the client ID/secret? [y/N] " replace
-    else
+        if $INTERACTIVE; then
+            read -rp "~/Pxls/.env already exists. Replace the client ID/secret? [y/N] " replace
+        else
+            replace="n"; echo "  keeping the client ID/secret already in ~/Pxls/.env"
+        fi
+    elif $INTERACTIVE; then
         replace="y"
+    else
+        echo "No ~/Pxls/.env yet: run this in a terminal so it can ask for the client ID/secret." >&2; exit 1
     fi
     if [[ "$replace" =~ ^[Yy]$ ]]; then
         read -rp "OAuth client ID: " client_id
@@ -91,17 +103,69 @@ for i in $(seq 1 40); do
 done
 
 # --- 4. nginx + certificate --------------------------------------------------
+# Site files are written here and uploaded; the sudo part only installs them.
+read -r -d '' SITE_MAIN <<'NGINX' || true
+# Pixelki canvas (pxls-web on 127.0.0.1:4011). certbot adds the 443 block.
+server {
+    server_name pixelki.plvtuber.pl;
+
+    location / {
+        proxy_pass http://127.0.0.1:4011;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket (pixels and chat)
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 1h;
+    }
+
+    listen 80;
+}
+NGINX
+read -r -d '' SITE_OLD <<'NGINX' || true
+# 2025 address of the Pixelki canvas: send everyone to the new one. certbot adds the 443 block.
+server {
+    server_name pxls.plvtuber.pl;
+    return 301 https://pixelki.plvtuber.pl$request_uri;
+    listen 80;
+}
+NGINX
+
+NGINX_CMDS="set -e
+stamp=\$(date +%Y%m%d-%H%M%S)
+for d in $DOMAIN $OLD_DOMAIN; do
+  f=/etc/nginx/sites-available/\$d
+  if [ -e \$f ]; then sudo cp \$f \$f.bak-\$stamp; fi
+  sudo cp ~/pixelki-nginx/\$d \$f
+  sudo ln -sf \$f /etc/nginx/sites-enabled/\$d
+done
+sudo nginx -t
+sudo systemctl reload nginx
+sudo certbot --nginx --non-interactive --keep-until-expiring --redirect -d $DOMAIN
+sudo certbot --nginx --non-interactive --keep-until-expiring --redirect -d $OLD_DOMAIN
+sudo nginx -t
+sudo systemctl reload nginx"
+
 if [ "$MODE" != "update" ]; then
-    step "nginx site $DOMAIN -> 127.0.0.1:$WEB_PORT (asks for your sudo password on the server)"
-    ssh -t "$HOST" "set -e
-        site=/etc/nginx/sites-available/$DOMAIN
-        sudo cp \$site \$site.bak-\$(date +%Y%m%d-%H%M%S)
-        sudo sed -i -E 's#proxy_pass http://[^;]+;#proxy_pass http://127.0.0.1:$WEB_PORT;#' \$site
-        sudo ln -sf \$site /etc/nginx/sites-enabled/$DOMAIN
-        sudo nginx -t
-        sudo systemctl reload nginx
-        sudo certbot certonly --nginx -d $DOMAIN --keep-until-expiring --non-interactive
-        sudo systemctl reload nginx"
+    step "nginx: $DOMAIN -> 127.0.0.1:$WEB_PORT, $OLD_DOMAIN -> redirect"
+    if ssh "$HOST" "test -L /etc/nginx/sites-enabled/$DOMAIN && grep -q 'listen 443' /etc/nginx/sites-available/$DOMAIN"; then
+        echo "  already set up"
+    else
+        ssh "$HOST" "mkdir -p ~/pixelki-nginx"
+        printf '%s\n' "$SITE_MAIN" | ssh "$HOST" "cat > ~/pixelki-nginx/$DOMAIN"
+        printf '%s\n' "$SITE_OLD" | ssh "$HOST" "cat > ~/pixelki-nginx/$OLD_DOMAIN"
+        if $INTERACTIVE; then
+            echo "  (asks for your sudo password on the server)"
+            ssh -t "$HOST" "$NGINX_CMDS"
+        else
+            echo "  Site files uploaded to ~/pixelki-nginx. sudo needs a terminal: run 'ssh $HOST' and paste:"
+            echo "$NGINX_CMDS" | sed '1d; s/^/    /'
+        fi
+    fi
 fi
 
 step "Public check"
