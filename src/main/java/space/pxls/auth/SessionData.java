@@ -32,6 +32,11 @@ public class SessionData {
         isStored = true;
         var profile = new OidcProfile();
         profile.setId(sub);
+        // PLVTuber: pac4j finds the client that renews an expired profile by this name.
+        // Without it, a session loaded from the database (after any restart or deploy)
+        // could not use its refresh token and was dropped at the next token expiry
+        // (10 minutes with login.plvtuber.pl), logging the player out.
+        profile.setClientName(PROFILE_TYPE);
         if (refresh.isPresent()) {
             profile.setRefreshToken(new RefreshToken(refresh.get()));
         }
