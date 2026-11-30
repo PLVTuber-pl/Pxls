@@ -61,8 +61,11 @@ public class PacketHandler {
         }
     }
 
+    private final CursorTracker cursors;
+
     public PacketHandler(UndertowServer server) {
         this.server = server;
+        this.cursors = new CursorTracker(server);
     }
 
     public void userdata(WebSocketChannel channel, User user) {
@@ -91,6 +94,7 @@ public class PacketHandler {
     }
 
     public void connect(WebSocketChannel channel, User user) {
+        cursors.sendSnapshot(channel);
         if (user != null) {
             userdata(channel, user);
             sendCooldownData(channel, user);
@@ -106,6 +110,7 @@ public class PacketHandler {
     public void disconnect(WebSocketChannel channel, User user) {
         if (user != null && user.getConnections().size() == 0) {
             server.removeAuthedUser(user);
+            cursors.remove(user);
         }
         numAllCons--;
     }
@@ -113,6 +118,7 @@ public class PacketHandler {
     public void accept(WebSocketChannel channel, User user, Object obj, String ip) {
         if (user == null) return;
         if (obj instanceof ClientPlace && user.hasPermission("board.place")) handlePlace(channel, user, ((ClientPlace) obj), ip);
+        if (obj instanceof ClientCursor) cursors.update(user, ((ClientCursor) obj).getX(), ((ClientCursor) obj).getY());
         if (obj instanceof ClientUndo && user.hasPermission("board.undo")) handleUndo(channel, user, ((ClientUndo) obj), ip);
         if (obj instanceof ClientCaptcha) handleCaptcha(channel, user, ((ClientCaptcha) obj));
         if (obj instanceof ClientShadowBanMe) handleShadowBanMe(channel, user, ((ClientShadowBanMe) obj));

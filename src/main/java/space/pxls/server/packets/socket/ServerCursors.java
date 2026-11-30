@@ -1,0 +1,32 @@
+package space.pxls.server.packets.socket;
+
+import java.util.List;
+
+/**
+ * PLVTuber: cursor positions that changed since the last batch, and ids of cursors that
+ * went away. The first batch after connecting holds every visible cursor.
+ */
+public class ServerCursors {
+    public String type = "cursors";
+    public List<Cursor> cursors;
+    public List<Integer> gone;
+
+    public ServerCursors(List<Cursor> cursors, List<Integer> gone) {
+        this.cursors = cursors;
+        this.gone = gone;
+    }
+
+    public static class Cursor {
+        public int id;
+        public String name;
+        public int x;
+        public int y;
+
+        public Cursor(int id, String name, int x, int y) {
+            this.id = id;
+            this.name = name;
+            this.x = x;
+            this.y = y;
+        }
+    }
+}
