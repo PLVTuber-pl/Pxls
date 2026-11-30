@@ -40,6 +40,7 @@ public class App {
     private static Config config;
     private static Database database;
     private static UserManager userManager;
+    private static space.pxls.event.EventWindow eventWindow;
     private static Logger pixelLogger;
     private static Logger shadowbannedPixelLogger;
     private static Logger appLogger;
@@ -86,6 +87,7 @@ public class App {
         height = config.getInt("board.height");
 
         initStorage();
+        space.pxls.util.BoardResizer.resizeIfNeeded(getStorageDir(), width, height, palette.getDefaultColorIndex());
         loadDefaultMap();
         loadMap();
         loadHeatmap();
@@ -94,6 +96,8 @@ public class App {
 
         database = new Database();
         userManager = new UserManager();
+        eventWindow = new space.pxls.event.EventWindow();
+        eventWindow.start();
 
         loadRoles();
 
@@ -768,7 +772,8 @@ public class App {
     }
 
     private static void loadConfig() {
-        config = ConfigFactory.parseFile(new File("pxls.conf")).withFallback(ConfigFactory.load());
+        // resolve() so ${?ENV} substitutions in pxls.conf work (secrets come from the environment)
+        config = ConfigFactory.parseFile(new File("pxls.conf")).withFallback(ConfigFactory.load()).resolve();
         config.checkValid(ConfigFactory.load());
 
         RateLimitFactory.registerBucketHolder(ClientUndo.class, new RateLimitFactory.BucketConfig(((int) App.getConfig().getDuration("server.limits.undo.time", TimeUnit.SECONDS)), App.getConfig().getInt("server.limits.undo.count")));
@@ -1386,6 +1391,10 @@ public class App {
 
     public static Logger getLogger() {
         return appLogger;
+    }
+
+    public static space.pxls.event.EventWindow getEventWindow() {
+        return eventWindow;
     }
 
     public static UserManager getUserManager() {

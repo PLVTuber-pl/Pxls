@@ -1488,7 +1488,7 @@ public class WebHandler {
         exchange.getResponseHeaders()
                 .add(HttpString.tryFromString("Content-Type"), "application/json")
                 .add(HttpString.tryFromString("Access-Control-Allow-Origin"), "*");
-        exchange.getResponseSender().send(App.getGson().toJson(new CanvasInfo(
+        CanvasInfo canvasInfo = new CanvasInfo(
             App.getCanvasCode(),
             App.getWidth(),
             App.getHeight(),
@@ -1517,7 +1517,9 @@ public class WebHandler {
             App.getConfig().getInt("chat.linkMinimumPixelCount"),
             App.getConfig().getBoolean("chat.linkSendToStaff"),
             App.getConfig().getBoolean("chat.defaultExternalLinkPopup")
-        )));
+        );
+        canvasInfo.event = App.getEventWindow().info();
+        exchange.getResponseSender().send(App.getGson().toJson(canvasInfo));
     }
 
     public void data(HttpServerExchange exchange) {

@@ -7,6 +7,8 @@ import java.util.Map;
 
 public class CanvasInfo {
     public String canvasCode;
+    /** When placing is open (PLVTuber Pixelki event window); set after construction. */
+    public space.pxls.event.EventWindow.Info event;
     public Integer width;
     public Integer height;
     public List<Color> palette;

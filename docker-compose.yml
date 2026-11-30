@@ -1,0 +1,67 @@
+version: "3.8"
+
+services:
+    postgres:
+        image: postgres:15-alpine
+        environment:
+            POSTGRES_DB: pxls
+            POSTGRES_USER: pxls
+            POSTGRES_PASSWORD: pxls_password
+        volumes:
+            - postgres_data_2026:/var/lib/postgresql/data
+        command:
+            [
+                "postgres",
+                "-c",
+                "max_connections=500",
+                "-c",
+                "shared_buffers=256MB",
+            ]
+        restart: unless-stopped
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U pxls"]
+            interval: 30s
+            timeout: 10s
+            retries: 5
+        networks:
+            - pxls-network
+
+    pxls-backend:
+        build: .
+        # Reached only by pxls-web over pxls-network; publish on loopback for local debugging.
+        ports:
+            - "127.0.0.1:4567:4567"
+        # Rootless docker on the host needs an explicit resolver for outgoing HTTPS.
+        dns:
+            - 1.1.1.1
+        restart: unless-stopped
+        # login.plvtuber.pl client + event switch, server-side only (see .env.example)
+        env_file:
+            - path: .env
+              required: false
+        depends_on:
+            postgres:
+                condition: service_healthy
+        environment:
+            - DB_HOST=postgres
+            - DB_PORT=5432
+            - DB_NAME=pxls
+            - DB_USER=pxls
+            - DB_PASSWORD=pxls_password
+        volumes:
+            - ./docker-pxls.conf:/app/pxls.conf
+            - ./resources/palette-reference.conf:/app/palette.conf
+            - ./resources/roles-reference.conf:/app/roles.conf
+            - board_data_2026:/app/board
+        networks:
+            - pxls-network
+
+# One pair per edition: the 2025 volumes (pxls_postgres_data, pxls_board_data) use the
+# pre-identity-server schema and stay as the archive of that edition.
+volumes:
+    postgres_data_2026:
+    board_data_2026:
+
+networks:
+    pxls-network:
+        external: true

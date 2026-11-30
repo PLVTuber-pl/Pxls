@@ -84,9 +84,15 @@ public class UserManager {
     // synchronized so generated usernames cannot become invalid after checking
     // the database.
     public synchronized User signUp(OidcProfile profile, String ip) {
-        final String username = profile.getUsername()
+        // PLVTuber: fold accents first (Polish names), so "Zażółć Gęślą" becomes
+        // "Zazolc_Gesla" rather than "Za_____G__l_".
+        final String cleaned = foldAccents(profile.getUsername())
             .replaceAll("\s", "_")
             .replaceAll("[^a-zA-Z0-9-_]", "_");
+        // usernames are VARCHAR(32); keep room for the number a taken name gets
+        final String username = cleaned.isEmpty()
+            ? "pixelek"
+            : cleaned.substring(0, Math.min(cleaned.length(), 28));
         final String subject = profile.getId();
 
         DBUser dbUser;
@@ -99,12 +105,20 @@ public class UserManager {
         }
 
         User user = getByDB(Optional.of(dbUser));
-        if (!user.getName().equals(profile.getUsername())) {
+        // PLVTuber: only when the name had to change because it was taken; making a
+        // display name URL-safe is not a reason to ask for a new one.
+        if (!user.getName().equals(username)) {
             // give users who didn't get their desired username the chance to 
             // choose another.
             user.setRenameRequested(true);
         }
         return user;
+    }
+
+    static String foldAccents(String name) {
+        if (name == null) return "";
+        String withL = name.replace('ł', 'l').replace('Ł', 'L');
+        return java.text.Normalizer.normalize(withL, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
     }
 
     public User signUpByIp(String ip) {

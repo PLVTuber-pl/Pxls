@@ -245,6 +245,10 @@ public class PacketHandler {
         if (cp.getX() < 0 || cp.getX() >= App.getWidth() || cp.getY() < 0 || cp.getY() >= App.getHeight()) return;
         if (user.isBanned()) return;
         if (!user.canPlaceColor(cp.getColor())) return;
+        if (!App.getEventWindow().isOpen() && !user.hasPermission("board.event.ignore")) {
+            server.send(channel, new ServerAlert("PLVTuber", App.getEventWindow().closedMessage()));
+            return;
+        }
 
         if (user.canPlace()) {
             boolean gotLock = user.tryGetPlacingLock();
