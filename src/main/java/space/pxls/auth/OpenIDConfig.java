@@ -38,7 +38,11 @@ public class OpenIDConfig implements ConfigFactory {
             oidcConfiguration.setClientId(App.getConfig().getString("auth.client"));
             oidcConfiguration.setSecret(App.getConfig().getString("auth.secret"));
             oidcConfiguration.setDiscoveryURI(discoveryUri.toString());
-            oidcConfiguration.setScope("openid profile offline_access connected_accounts");
+            // PLVTuber: configurable. pac4j repeats the scope when renewing, and a provider
+            // that did not grant every requested scope (login.plvtuber.pl grants neither
+            // offline_access without consent nor the unknown connected_accounts) refuses
+            // the renewal with invalid_scope, logging the player out after 10 minutes.
+            oidcConfiguration.setScope(App.getConfig().getString("auth.scope"));
             oidcConfiguration.setPreferredJwsAlgorithmAsString("RS256");
             oidcConfiguration.setExpireSessionWithToken(true);
             // PLVTuber: the library default is 500 ms, which the server's rootless-docker
