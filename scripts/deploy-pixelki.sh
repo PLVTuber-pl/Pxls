@@ -103,68 +103,15 @@ for i in $(seq 1 40); do
 done
 
 # --- 4. nginx + certificate --------------------------------------------------
-# Site files are written here and uploaded; the sudo part only installs them.
-read -r -d '' SITE_MAIN <<'NGINX' || true
-# Pixelki canvas (pxls-web on 127.0.0.1:4011). certbot adds the 443 block.
-server {
-    server_name pixelki.plvtuber.pl;
-
-    location / {
-        proxy_pass http://127.0.0.1:4011;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # WebSocket (pixels and chat)
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 1h;
-    }
-
-    listen 80;
-}
-NGINX
-read -r -d '' SITE_OLD <<'NGINX' || true
-# 2025 address of the Pixelki canvas: send everyone to the new one. certbot adds the 443 block.
-server {
-    server_name pxls.plvtuber.pl;
-    return 301 https://pixelki.plvtuber.pl$request_uri;
-    listen 80;
-}
-NGINX
-
-NGINX_CMDS="set -e
-stamp=\$(date +%Y%m%d-%H%M%S)
-for d in $DOMAIN $OLD_DOMAIN; do
-  f=/etc/nginx/sites-available/\$d
-  if [ -e \$f ]; then sudo cp \$f \$f.bak-\$stamp; fi
-  sudo cp ~/pixelki-nginx/\$d \$f
-  sudo ln -sf \$f /etc/nginx/sites-enabled/\$d
-done
-sudo nginx -t
-sudo systemctl reload nginx
-sudo certbot --nginx --non-interactive --keep-until-expiring --redirect -d $DOMAIN
-sudo certbot --nginx --non-interactive --keep-until-expiring --redirect -d $OLD_DOMAIN
-sudo nginx -t
-sudo systemctl reload nginx"
-
 if [ "$MODE" != "update" ]; then
     step "nginx: $DOMAIN -> 127.0.0.1:$WEB_PORT, $OLD_DOMAIN -> redirect"
     if ssh "$HOST" "test -L /etc/nginx/sites-enabled/$DOMAIN && grep -q 'listen 443' /etc/nginx/sites-available/$DOMAIN"; then
         echo "  already set up"
+    elif $INTERACTIVE; then
+        "$(dirname "$0")/pixelki-nginx.sh"
     else
-        ssh "$HOST" "mkdir -p ~/pixelki-nginx"
-        printf '%s\n' "$SITE_MAIN" | ssh "$HOST" "cat > ~/pixelki-nginx/$DOMAIN"
-        printf '%s\n' "$SITE_OLD" | ssh "$HOST" "cat > ~/pixelki-nginx/$OLD_DOMAIN"
-        if $INTERACTIVE; then
-            echo "  (asks for your sudo password on the server)"
-            ssh -t "$HOST" "$NGINX_CMDS"
-        else
-            echo "  Site files uploaded to ~/pixelki-nginx. sudo needs a terminal: run 'ssh $HOST' and paste:"
-            echo "$NGINX_CMDS" | sed '1d; s/^/    /'
-        fi
+        echo "  sudo needs a terminal. Open one and run:"
+        echo "    $(cd "$(dirname "$0")" && pwd)/pixelki-nginx.sh"
     fi
 fi
 
