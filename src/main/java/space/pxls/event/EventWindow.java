@@ -18,6 +18,9 @@ import java.util.concurrent.TimeUnit;
  * With `event.statusUrl` empty the canvas is always open (a plain Pxls install). With a
  * URL, it stays closed until the first successful read, and keeps the last known event
  * when a refresh fails: an API hiccup never opens or closes the canvas by itself.
+ *
+ * `event.startsAt` / `event.endsAt` (ISO-8601 with offset) fix the window in Pixelki's own
+ * config instead; when either is set, the status URL is not read at all.
  */
 public class EventWindow {
     public enum State { OPEN, NOT_STARTED, ENDED, NO_EVENT }
@@ -25,14 +28,38 @@ public class EventWindow {
     private record Snapshot(String status, Instant start, Instant end) {}
 
     private final String statusUrl;
+    private final Instant fixedStart;
+    private final Instant fixedEnd;
     private volatile Snapshot snapshot;
 
     public EventWindow() {
         this.statusUrl = App.getConfig().getString("event.statusUrl").trim();
+        this.fixedStart = configInstant("event.startsAt");
+        this.fixedEnd = configInstant("event.endsAt");
+        if (isFixed()) {
+            snapshot = new Snapshot("active", fixedStart, fixedEnd);
+            App.getLogger().info("Event window fixed in config: {} to {}", fixedStart, fixedEnd);
+        }
+    }
+
+    private boolean isFixed() {
+        return fixedStart != null || fixedEnd != null;
+    }
+
+    private static Instant configInstant(String path) {
+        if (!App.getConfig().hasPath(path)) return null;
+        String value = App.getConfig().getString(path).trim();
+        if (value.isEmpty()) return null;
+        try {
+            return java.time.OffsetDateTime.parse(value).toInstant();
+        } catch (Exception e) {
+            App.getLogger().error("Ignoring {}: \"{}\" is not an ISO-8601 time with offset", path, value);
+            return null;
+        }
     }
 
     public void start() {
-        if (statusUrl.isEmpty()) return;
+        if (statusUrl.isEmpty() || isFixed()) return;
         long interval = Math.max(10, App.getConfig().getDuration("event.refreshInterval", TimeUnit.SECONDS)) * 1000;
         new Timer("event-window", true).schedule(new TimerTask() {
             @Override
@@ -68,6 +95,12 @@ public class EventWindow {
     }
 
     public State state() {
+        if (isFixed()) {
+            Instant now = Instant.now();
+            if (fixedEnd != null && !now.isBefore(fixedEnd)) return State.ENDED;
+            if (fixedStart != null && now.isBefore(fixedStart)) return State.NOT_STARTED;
+            return State.OPEN;
+        }
         if (statusUrl.isEmpty()) return State.OPEN;
         Snapshot s = snapshot;
         if (s == null || s.status().equals("none") || s.status().equals("draft")) return State.NO_EVENT;
