@@ -21,6 +21,7 @@ import space.pxls.user.User;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -2099,9 +2100,19 @@ public class Database {
      */
     public void clearExpiredSessions() {
         var now = Instant.now();
+        // PLVTuber: `expiry` is the access token's expiry (10 minutes with login.plvtuber.pl),
+        // not the session's. A session with a refresh token stays usable after it, so deleting
+        // on `expiry` alone dropped every player idle for 10 minutes from the database, and the
+        // next backend restart (any deploy) logged them out. Keep those until the refresh token
+        // itself would have lapsed (30 days unused at login.plvtuber.pl).
+        var refreshCutoff = now.minus(Duration.ofDays(30));
         jdbi.withHandle(handle -> 
-            handle.createUpdate("DELETE FROM sessions WHERE expiry < :now")
+            handle.createUpdate(
+                    "DELETE FROM sessions WHERE expiry < :now " +
+                    "AND (refresh IS NULL OR expiry < :refreshCutoff)"
+                )
                 .bind("now", now)
+                .bind("refreshCutoff", refreshCutoff)
                 .execute()
         );
     }
