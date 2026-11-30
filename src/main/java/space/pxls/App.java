@@ -88,6 +88,7 @@ public class App {
 
         initStorage();
         space.pxls.util.BoardResizer.resizeIfNeeded(getStorageDir(), width, height, palette.getDefaultColorIndex());
+        int[] paletteRemap = space.pxls.util.PaletteRemapper.remapBoardIfNeeded(getStorageDir(), palette.getColors());
         loadDefaultMap();
         loadMap();
         loadHeatmap();
@@ -95,6 +96,7 @@ public class App {
         loadVirginmap();
 
         database = new Database();
+        database.remapPixelColors(paletteRemap);
         userManager = new UserManager();
         eventWindow = new space.pxls.event.EventWindow();
         eventWindow.start();

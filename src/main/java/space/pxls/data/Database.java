@@ -2095,6 +2095,11 @@ public class Database {
         );
     }
 
+    /** Moves pixel history onto a re-ordered palette (see util.PaletteRemapper). */
+    public void remapPixelColors(int[] map) {
+        space.pxls.util.PaletteRemapper.applyToDatabase(map, jdbi);
+    }
+
     /**
      * Delete all expired sessions from the database.
      */
