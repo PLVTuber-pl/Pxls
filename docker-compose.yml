@@ -34,6 +34,13 @@ services:
         # Rootless docker on the host needs an explicit resolver for outgoing HTTPS.
         dns:
             - 1.1.1.1
+        # Reach login.plvtuber.pl and plvtuber.pl through the server's own nginx (same
+        # names, same certificates) instead of out through Cloudflare and back, which
+        # timed out often enough to fail logins. PXLS_HOST_IP is the server's LAN
+        # address; deploy-pixelki.sh writes it to .env.
+        extra_hosts:
+            - "login.plvtuber.pl:${PXLS_HOST_IP:?set PXLS_HOST_IP in .env (deploy-pixelki.sh does)}"
+            - "plvtuber.pl:${PXLS_HOST_IP:?set PXLS_HOST_IP in .env (deploy-pixelki.sh does)}"
         restart: unless-stopped
         # login.plvtuber.pl client + event switch, server-side only (see .env.example)
         env_file:

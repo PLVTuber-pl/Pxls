@@ -41,6 +41,11 @@ public class OpenIDConfig implements ConfigFactory {
             oidcConfiguration.setScope("openid profile offline_access connected_accounts");
             oidcConfiguration.setPreferredJwsAlgorithmAsString("RS256");
             oidcConfiguration.setExpireSessionWithToken(true);
+            // PLVTuber: the library default is 500 ms, which the server's rootless-docker
+            // network sometimes exceeds while fetching the login server's keys, failing the
+            // login with "Couldn't retrieve remote JWK set: Connect timed out".
+            oidcConfiguration.setConnectTimeout(5000);
+            oidcConfiguration.setReadTimeout(5000);
 
             boolean devmode;
             try {

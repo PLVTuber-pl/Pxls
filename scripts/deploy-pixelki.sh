@@ -83,6 +83,14 @@ if [ "$MODE" != "update" ]; then
         && grep -E 'embedOrigin|title|proxyTo' ~/pxls-web/config.json5 | sed 's/^/  /'"
 fi
 
+# --- 2b. host address for the backend's login/API route ----------------------
+# login.plvtuber.pl and plvtuber.pl are mapped to the server's own nginx (see
+# docker-compose.yml extra_hosts); keep the detected LAN address in .env.
+ssh "$HOST" 'ip=$(hostname -I | awk "{print \$1}"); [ -n "$ip" ] || { echo "could not detect the server IP" >&2; exit 1; }
+    touch ~/Pxls/.env; chmod 600 ~/Pxls/.env
+    if grep -q "^PXLS_HOST_IP=" ~/Pxls/.env; then sed -i "s/^PXLS_HOST_IP=.*/PXLS_HOST_IP=$ip/" ~/Pxls/.env; else echo "PXLS_HOST_IP=$ip" >> ~/Pxls/.env; fi
+    echo "  backend reaches login.plvtuber.pl via $ip (local nginx)"'
+
 # --- 3. code + containers ----------------------------------------------------
 step "Pull $BRANCH and build (this takes a few minutes)"
 # checkout -f: the server's old local edits to docker-pxls.conf are already in the branch.
