@@ -83,6 +83,10 @@ if [ "$MODE" != "update" ]; then
         && grep -E 'embedOrigin|title|proxyTo' ~/pxls-web/config.json5 | sed 's/^/  /'"
 fi
 
+# Google Analytics on the canvas: the same GA4 property as plvtuber.pl. Added once to
+# an existing config, in every mode, so updates pick it up too.
+ssh "$HOST" "grep -q gaMeasurementId ~/pxls-web/config.json5 || sed -i -E 's#^([[:space:]]*)title:(.*)#\\1title:\\2\\n\\1gaMeasurementId: \"G-L1T3PCD0C5\",#' ~/pxls-web/config.json5"
+
 # --- 2b. host address for the backend's login/API route ----------------------
 # login.plvtuber.pl and plvtuber.pl are mapped to the server's own nginx (see
 # docker-compose.yml extra_hosts); keep the detected LAN address in .env.
