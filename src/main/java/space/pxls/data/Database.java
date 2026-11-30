@@ -24,6 +24,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -2093,6 +2094,57 @@ public class Database {
                 .bind("new", newToken)
                 .execute()
         );
+    }
+
+    // --- PLVTuber: public stats (server.StatsHandler) ---------------------------------
+
+    /** Player placements still in effect (not undone, not moderation or rollback), by colour. */
+    public Map<Integer, Long> getStatsPlacedByColor() {
+        return jdbi.withHandle(handle -> {
+            Map<Integer, Long> out = new HashMap<>();
+            handle.createQuery(
+                    "SELECT color, COUNT(*) AS n FROM pixels " +
+                    "WHERE who IS NOT NULL AND NOT mod_action AND NOT rollback_action " +
+                    "AND NOT undo_action AND NOT undone AND color >= 0 GROUP BY color")
+                .map((r, ctx) -> Map.entry(r.getInt("color"), r.getLong("n")))
+                .forEach(e -> out.put(e.getKey(), e.getValue()));
+            return out;
+        });
+    }
+
+    /** Players who placed at least one pixel that still counts. */
+    public long getStatsPlayerCount() {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT COUNT(DISTINCT who) FROM pixels " +
+                "WHERE who IS NOT NULL AND NOT mod_action AND NOT rollback_action " +
+                "AND NOT undo_action AND NOT undone")
+            .mapTo(Long.class).one());
+    }
+
+    /** Top players by pixel_count or pixel_count_alltime, without banned or shadowbanned users. */
+    public List<Map<String, Object>> getStatsRanking(String column, int limit) {
+        if (!column.equals("pixel_count") && !column.equals("pixel_count_alltime")) {
+            throw new IllegalArgumentException(column);
+        }
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT username, " + column + " AS pixels FROM users " +
+                "WHERE " + column + " > 0 AND NOT is_shadow_banned " +
+                "AND (ban_expiry IS NULL OR ban_expiry < NOW()) " +
+                "ORDER BY " + column + " DESC, id ASC LIMIT :limit")
+            .bind("limit", limit)
+            .mapToMap()
+            .list());
+    }
+
+    /** Player placements per day, Polish time. */
+    public List<Map<String, Object>> getStatsPixelsPerDay() {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT to_char((time AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Europe/Warsaw', 'YYYY-MM-DD') AS day, " +
+                "COUNT(*) AS pixels FROM pixels " +
+                "WHERE who IS NOT NULL AND NOT mod_action AND NOT rollback_action AND NOT undo_action " +
+                "GROUP BY 1 ORDER BY 1")
+            .mapToMap()
+            .list());
     }
 
     /** Moves pixel history onto a re-ordered palette (see util.PaletteRemapper). */
