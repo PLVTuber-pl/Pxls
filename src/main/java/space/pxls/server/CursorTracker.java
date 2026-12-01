@@ -3,6 +3,7 @@ package space.pxls.server;
 import io.undertow.websockets.core.WebSocketChannel;
 import space.pxls.App;
 import space.pxls.server.packets.socket.ServerCursors;
+import space.pxls.user.Faction;
 import space.pxls.user.User;
 
 import java.util.ArrayList;
@@ -20,6 +21,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * Players who are banned or shadowbanned are never shown (a shadowbanned player must not
  * stand out to others). A cursor disappears when its player hides it, disconnects, or
  * sends nothing for 15 seconds.
+ *
+ * Each cursor carries the player's displayed faction tag and colour (shown as "[TAG] nick");
+ * a change of displayed faction goes out with the next batch.
  */
 public class CursorTracker {
     private static final long TICK_MS = 250;
@@ -30,6 +34,8 @@ public class CursorTracker {
         final String name;
         volatile int x;
         volatile int y;
+        volatile String tag;
+        volatile Integer tagColor;
         volatile long updated;
         volatile boolean dirty;
 
@@ -66,6 +72,9 @@ public class CursorTracker {
         if (x >= App.getWidth() || y >= App.getHeight()) return;
         long now = System.currentTimeMillis();
         Entry entry = cursors.computeIfAbsent(user.getId(), id -> new Entry(id, user.getName()));
+        Faction faction = user.getDisplayedFaction().orElse(null);
+        entry.tag = faction != null ? faction.getTag() : null;
+        entry.tagColor = faction != null ? faction.getColor() : null;
         entry.x = x;
         entry.y = y;
         entry.updated = now;
@@ -83,7 +92,7 @@ public class CursorTracker {
     public void sendSnapshot(WebSocketChannel channel) {
         List<ServerCursors.Cursor> all = new ArrayList<>();
         for (Entry e : cursors.values()) {
-            all.add(new ServerCursors.Cursor(e.id, e.name, e.x, e.y));
+            all.add(new ServerCursors.Cursor(e.id, e.name, e.x, e.y, e.tag, e.tagColor));
         }
         if (!all.isEmpty()) server.send(channel, new ServerCursors(all, List.of()));
     }
@@ -102,7 +111,7 @@ public class CursorTracker {
             }
             if (e.dirty) {
                 e.dirty = false;
-                changed.add(new ServerCursors.Cursor(e.id, e.name, e.x, e.y));
+                changed.add(new ServerCursors.Cursor(e.id, e.name, e.x, e.y, e.tag, e.tagColor));
             }
         }
         List<Integer> left = new ArrayList<>(gone.keySet());

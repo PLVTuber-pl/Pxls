@@ -21,12 +21,18 @@ public class ServerCursors {
         public String name;
         public int x;
         public int y;
+        /** The player's displayed faction tag, or null. */
+        public String tag;
+        /** That faction's colour (RGB int), or null. */
+        public Integer tagColor;
 
-        public Cursor(int id, String name, int x, int y) {
+        public Cursor(int id, String name, int x, int y, String tag, Integer tagColor) {
             this.id = id;
             this.name = name;
             this.x = x;
             this.y = y;
+            this.tag = tag;
+            this.tagColor = tagColor;
         }
     }
 }
