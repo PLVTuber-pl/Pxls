@@ -34,6 +34,7 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.*;
+import org.pac4j.core.util.Pac4jConstants;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -1462,6 +1463,9 @@ public class WebHandler {
         }
     }
 
+    private static final java.util.regex.Pattern SIGNIN_RETURN =
+        java.util.regex.Pattern.compile("^https://(www\\.)?plvtuber\\.pl(/[^\\s\\\\]*)?$");
+
     public HttpHandler signInHandler(Config config) {
         return exchange -> {
             final Client client = config.getClients()
@@ -1472,6 +1476,15 @@ public class WebHandler {
             var sessionStore = new UndertowSessionStore(exchange);
             var profileManager = config.getProfileManagerFactory();
             var context = new CallContext(webContext, sessionStore, profileManager);
+
+            // PLVTuber: plvtuber.pl embeds the canvas and signs it in through the whole tab
+            // (/signin?return=<page>). After the login callback pac4j sends the player to the
+            // saved "requested URL"; only plvtuber.pl pages are accepted (no open redirect).
+            String returnTo = Optional.ofNullable(exchange.getQueryParameters().get("return"))
+                .map(Deque::peekFirst).orElse(null);
+            if (returnTo != null && SIGNIN_RETURN.matcher(returnTo).matches()) {
+                sessionStore.set(webContext, Pac4jConstants.REQUESTED_URL, returnTo);
+            }
 
             HttpAction action;
             try {
