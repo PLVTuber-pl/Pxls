@@ -2136,6 +2136,21 @@ public class Database {
             .list());
     }
 
+    /**
+     * Factions by the canvas pixels of their members (users.pixel_count), without banned or
+     * shadowbanned members. A player in several factions counts for each of them.
+     */
+    public List<Map<String, Object>> getStatsFactionRanking(int limit) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT f.name, f.tag, f.color, COUNT(u.id) AS members, COALESCE(SUM(u.pixel_count), 0) AS pixels " +
+                "FROM faction f JOIN faction_membership m ON m.fid = f.id JOIN users u ON u.id = m.uid " +
+                "WHERE NOT u.is_shadow_banned AND (u.ban_expiry IS NULL OR u.ban_expiry < NOW()) " +
+                "GROUP BY f.id ORDER BY pixels DESC, members DESC, f.id ASC LIMIT :limit")
+            .bind("limit", limit)
+            .mapToMap()
+            .list());
+    }
+
     /** Player placements per day, Polish time. */
     public List<Map<String, Object>> getStatsPixelsPerDay() {
         return jdbi.withHandle(handle -> handle.createQuery(

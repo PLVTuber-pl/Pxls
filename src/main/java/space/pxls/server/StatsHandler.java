@@ -94,6 +94,18 @@ public class StatsHandler {
         out.add("topCanvas", rank(db.getStatsRanking("pixel_count", RANK_SIZE)));
         out.add("topAllTime", rank(db.getStatsRanking("pixel_count_alltime", RANK_SIZE)));
 
+        JsonArray factions = new JsonArray();
+        for (Map<String, Object> row : db.getStatsFactionRanking(RANK_SIZE)) {
+            JsonObject f = new JsonObject();
+            f.addProperty("name", (String) row.get("name"));
+            f.addProperty("tag", (String) row.get("tag"));
+            f.addProperty("color", ((Number) row.get("color")).intValue());
+            f.addProperty("members", ((Number) row.get("members")).longValue());
+            f.addProperty("pixels", ((Number) row.get("pixels")).longValue());
+            factions.add(f);
+        }
+        out.add("topFactions", factions);
+
         JsonArray colors = new JsonArray();
         for (int i = 0; i < palette.size(); i++) {
             JsonObject c = new JsonObject();
