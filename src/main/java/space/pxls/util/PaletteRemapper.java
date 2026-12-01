@@ -97,7 +97,7 @@ public final class PaletteRemapper {
     }
 
     /**
-     * Translates pixels.color with the table from {@link #remapBoardIfNeeded}, in one
+     * Translates pixels.color and users.chat_name_color with the table from {@link #remapBoardIfNeeded}, in one
      * statement so every row moves at once (no colour is translated twice).
      */
     public static void applyToDatabase(int[] map, org.jdbi.v3.core.Jdbi jdbi) {
@@ -110,6 +110,10 @@ public final class PaletteRemapper {
         String sql = "UPDATE pixels SET color = CASE color" + cases + " ELSE color END";
         int rows = jdbi.withHandle(handle -> handle.createUpdate(sql).execute());
         logger.info("Pixel history remapped to the new palette ({} rows)", rows);
+        // Chat nick colours are palette indices too (negative values are gradients, untouched).
+        String usersSql = "UPDATE users SET chat_name_color = CASE chat_name_color" + cases + " ELSE chat_name_color END WHERE chat_name_color >= 0";
+        int users = jdbi.withHandle(handle -> handle.createUpdate(usersSql).execute());
+        logger.info("Chat name colours remapped to the new palette ({} users)", users);
     }
 
     private static boolean boardUses(Path storage, List<Integer> indices) throws IOException {
