@@ -36,3 +36,4 @@ venv
 *.swp
 # server-side secrets
 .env
+.ship/
