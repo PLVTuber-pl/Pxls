@@ -86,7 +86,7 @@ public class WebHandler {
                     } catch (Exception ignored) {
                     }
                     try {
-                        tag = dataObj.get("tag").getAsString();
+                        tag = dataObj.get("tag").getAsString().trim().toUpperCase(java.util.Locale.ROOT); // PLVTuber: tags are capitals
                     } catch (Exception ignored) {
                     }
                     try {
@@ -267,11 +267,11 @@ public class WebHandler {
                             if (dataObj.has("tag")) {
                                 String _tag = null;
                                 try {
-                                    _tag = dataObj.get("tag").getAsString();
+                                    _tag = dataObj.get("tag").getAsString().trim().toUpperCase(java.util.Locale.ROOT);
                                 } catch (Exception ignored) {}
                                 if (_tag != null && !_tag.equals(faction.getTag())) {
                                     if (Faction.ValidateTag(_tag)) {
-                                        faction.setTag(dataObj.get("tag").getAsString());
+                                        faction.setTag(_tag);
                                     } else {
                                         sendBadRequest(exchange, "Invalid/Disallowed Tag");
                                         return;
@@ -430,7 +430,7 @@ public class WebHandler {
             }
         }
         if (editQuery.has("tag") && editQuery.get("tag").isJsonPrimitive()) {
-            String tag = editQuery.get("tag").getAsString();
+            String tag = editQuery.get("tag").getAsString().trim().toUpperCase(java.util.Locale.ROOT);
             if (Faction.ValidateTag(tag)) {
                 faction.setTag(tag);
                 responseChanged.add("tag");
