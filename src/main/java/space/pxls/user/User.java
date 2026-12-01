@@ -645,6 +645,20 @@ public class User {
         }
     }
 
+    /**
+     * Seconds until tickStack() adds the next stacked pixel, or null when the stack is full.
+     * Mirrors the target in tickStack(); the stack restarts from every placement.
+     */
+    public Integer getSecondsToNextStack() {
+        if (getStacked() >= App.getStackMaxStacked()) return null;
+
+        int curCD = App.getServer().getPacketHandler().getCooldown();
+        long lastPixelTime = getLastPixelTime() != 0 ? getLastPixelTime() : this.cooldownExpiry - (curCD * 1000L);
+        long delta = (System.currentTimeMillis() - lastPixelTime) / 1000;
+        long target = (long) curCD * App.getStackMultiplier() * (2 + getStacked() + addToN(getStacked()));
+        return (int) Math.max(0, target - delta);
+    }
+
     private void modifyPixelCounts(int amount) {
         boolean increaseCurrent = App.getConfig().getBoolean("pixelCounts.countTowardsCurrent");
         boolean increaseAllTime = App.getConfig().getBoolean("pixelCounts.countTowardsAlltime");

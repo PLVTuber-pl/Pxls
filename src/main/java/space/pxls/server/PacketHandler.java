@@ -590,7 +590,7 @@ public class PacketHandler {
     }
 
     public void sendAvailablePixels(WebSocketChannel ch, User user, String cause) {
-        server.send(ch, new ServerPixels(user.getAvailablePixels(), cause));
+        server.send(ch, new ServerPixels(user.getAvailablePixels(), cause, user.getSecondsToNextStack()));
     }
     public void sendAvailablePixels(User user, String cause) {
         for (WebSocketChannel ch : user.getConnections()) {
