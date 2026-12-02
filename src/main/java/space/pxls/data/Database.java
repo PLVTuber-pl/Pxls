@@ -285,6 +285,15 @@ public class Database {
                 "CREATE INDEX IF NOT EXISTS _chat_reports_closed ON chat_reports (closed, time);" +
                 "CREATE INDEX IF NOT EXISTS _ip_log_ip ON ip_log (ip);")
                 .execute();
+            // PLVTuber: staff see IPs only as short codes. The code mixes in a random secret kept
+            // here, made once on first start, so it cannot be turned back into an IP by hashing
+            // every address.
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS plvtuber_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);" +
+                "INSERT INTO plvtuber_settings (key, value) VALUES ('ip_hash_secret'," +
+                " REPLACE(gen_random_uuid()::TEXT, '-', '') || REPLACE(gen_random_uuid()::TEXT, '-', ''))" +
+                " ON CONFLICT (key) DO NOTHING;")
+                .execute();
         });
     }
 
@@ -2204,6 +2213,21 @@ public class Database {
 
     // --- PLVTuber: reports in the mod panel ---------------------------------------------
 
+    private volatile String ipHashSecret;
+
+    /**
+     * The short code staff see instead of an IP: the first 8 hex digits of MD5(secret + ip),
+     * the same as the SQL in {@link #getIpSharingUsers(int)}.
+     */
+    public String ipCode(String ip) {
+        if (ipHashSecret == null) {
+            ipHashSecret = jdbi.withHandle(handle -> handle.createQuery("SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret'")
+                    .mapTo(String.class)
+                    .one());
+        }
+        return space.pxls.util.MD5.compute(ipHashSecret + ip).substring(0, 8);
+    }
+
     /**
      * Canvas, chat and server (IP match) reports in one list, newest first.
      * @param closed Whether to list closed reports instead of open ones.
@@ -2304,7 +2328,8 @@ public class Database {
                 "  SELECT \"user\" AS id, ip FROM ip_log WHERE ip IN (SELECT ip FROM my_ips)" +
                 "  UNION SELECT id, signup_ip FROM users WHERE signup_ip IN (SELECT ip FROM my_ips)" +
                 "  UNION SELECT id, last_ip FROM users WHERE last_ip IN (SELECT ip FROM my_ips))" +
-                " SELECT id, LEFT(MD5(HOST(ip)), 8) AS ip_hash FROM others ORDER BY id")
+                " SELECT id, LEFT(MD5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || HOST(ip)), 8) AS ip_hash" +
+                " FROM others ORDER BY id")
                 .bind("who", who)
                 .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("id"), rs.getString("ip_hash")))
                 .forEach(e -> result.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>()).add(e.getValue())));

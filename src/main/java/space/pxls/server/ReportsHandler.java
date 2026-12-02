@@ -12,7 +12,6 @@ import space.pxls.palette.Color;
 import space.pxls.server.packets.socket.ServerReportUpdated;
 import space.pxls.user.User;
 import space.pxls.util.AuthReader;
-import space.pxls.util.MD5;
 
 import java.util.ArrayList;
 import java.util.Deque;
@@ -278,15 +277,16 @@ public class ReportsHandler {
     private static final Pattern AUTH_IP = Pattern.compile("AuthIP: ([0-9A-Fa-f:.]+)");
 
     /**
-     * Automatic reports carry the raw IP ("AuthIP: 1.2.3.4"). Staff see the same short hash
-     * as in the same-IP list instead, which is enough to match accounts.
+     * Automatic reports carry the raw IP ("AuthIP: 1.2.3.4"). Staff see the same short code
+     * as in the same-IP list instead (keyed, see Database.ipCode), which is enough to match
+     * accounts and does not give the IP away.
      */
     static String maskIps(String message) {
         if (message == null) return null;
         Matcher m = AUTH_IP.matcher(message);
         StringBuilder out = new StringBuilder();
         while (m.find()) {
-            m.appendReplacement(out, Matcher.quoteReplacement("IP: " + MD5.compute(m.group(1)).substring(0, 8)));
+            m.appendReplacement(out, Matcher.quoteReplacement("IP: " + App.getDatabase().ipCode(m.group(1))));
         }
         m.appendTail(out);
         return out.toString();
