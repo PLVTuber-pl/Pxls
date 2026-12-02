@@ -5,6 +5,7 @@ import space.pxls.App;
 import space.pxls.server.packets.socket.ServerReceivedReport;
 import space.pxls.user.User;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class UserAuthedTask implements Runnable {
@@ -27,18 +28,33 @@ public class UserAuthedTask implements Runnable {
         maybeLogLastIP();
     }
 
+    // PLVTuber: staff (anyone with the mod panel) never get an automatic IP-match report, and
+    // are left out of other accounts' matches. Staff share connections with their own team
+    // accounts (e.g. the PLVTuberpl account), which only filled the report list with noise.
+    private static boolean isStaff(User u) {
+        return u != null && u.hasPermission("user.admin");
+    }
+
     private void lastIPAlert() {
+        if (isStaff(user)) return;
         if (!App.getDatabase().hasLastIPAlertFlag(user.getId())) {
-            List<Integer> uids = App.getDatabase().getDuplicateUsers(user.getId(), authIP);
-            if (uids != null && uids.size() > 0) {
-                StringBuilder toReport = new StringBuilder(String.format("User has %d IP matches (AuthIP: %s) in the database. Matched accounts:", uids.size(), authIP));
-                for (int i = 0; i < uids.size(); i++) {
-                    User fetched = App.getUserManager().getByID(uids.get(i));
-                    if (fetched != null) {
-                        toReport.append(String.format(" %s (ID: %d)%s", fetched.getName(), fetched.getId(), (i == uids.size()-1) ? "" : ", "));
-                    } else {
-                        System.err.printf("    ID from database (%d) resulted in a null user lookup (triggered by UserDupeIP task for %s (ID: %d))%n", uids.get(i), user.getName(), user.getId());
+            List<Integer> found = App.getDatabase().getDuplicateUsers(user.getId(), authIP);
+            List<User> matches = new ArrayList<>();
+            if (found != null) {
+                for (Integer uid : found) {
+                    User fetched = App.getUserManager().getByID(uid);
+                    if (fetched == null) {
+                        System.err.printf("    ID from database (%d) resulted in a null user lookup (triggered by UserDupeIP task for %s (ID: %d))%n", uid, user.getName(), user.getId());
+                    } else if (!isStaff(fetched)) {
+                        matches.add(fetched);
                     }
+                }
+            }
+            if (!matches.isEmpty()) {
+                StringBuilder toReport = new StringBuilder(String.format("User has %d IP matches (AuthIP: %s) in the database. Matched accounts:", matches.size(), authIP));
+                for (int i = 0; i < matches.size(); i++) {
+                    User fetched = matches.get(i);
+                    toReport.append(String.format(" %s (ID: %d)%s", fetched.getName(), fetched.getId(), (i == matches.size()-1) ? "" : ", "));
                 }
                 Integer rid = App.getDatabase().insertServerReport(user.getId(), toReport.toString());
                 if (rid != null)
