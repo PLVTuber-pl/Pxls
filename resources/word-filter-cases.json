@@ -1,0 +1,450 @@
+{
+  "chat": [
+    {
+      "text": "NIGGER",
+      "verdict": {
+        "action": "block",
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "NIGGERNIGGERNIGGERNIGGER",
+      "verdict": {
+        "action": "block",
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "n1gg3r",
+      "verdict": {
+        "action": "block",
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "n i g g e r",
+      "verdict": {
+        "action": "block",
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "n.i.g.g.e.r",
+      "verdict": {
+        "action": "block",
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "ｎｉｇｇａ",
+      "verdict": {
+        "action": "block",
+        "term": "nigga",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "ty czarnuchu jeden",
+      "verdict": {
+        "action": "block",
+        "term": "czarnuch",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "CWEL",
+      "verdict": {
+        "action": "block",
+        "term": "cwel",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "1CWEL",
+      "verdict": {
+        "action": "block",
+        "term": "cwel",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "kill yourself",
+      "verdict": {
+        "action": "block",
+        "term": "killyourself",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "just kys",
+      "verdict": {
+        "action": "block",
+        "term": "kys",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "white power brother",
+      "verdict": {
+        "action": "block",
+        "term": "whitepower",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "14 88",
+      "verdict": {
+        "action": "block",
+        "term": "1488",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "kurwa czarnuch",
+      "verdict": {
+        "action": "block",
+        "term": "czarnuch",
+        "category": "slur"
+      }
+    },
+    {
+      "text": "kurwa",
+      "verdict": {
+        "action": "mask",
+        "masked": "*****",
+        "terms": [
+          "kurw"
+        ]
+      }
+    },
+    {
+      "text": "kto mi kurwa psuje obrazek",
+      "verdict": {
+        "action": "mask",
+        "masked": "kto mi ***** psuje obrazek",
+        "terms": [
+          "kurw"
+        ]
+      }
+    },
+    {
+      "text": "o kurde, ale zajebiste!",
+      "verdict": {
+        "action": "mask",
+        "masked": "o kurde, ale *********!",
+        "terms": [
+          "jebi"
+        ]
+      }
+    },
+    {
+      "text": "co on tam wpierdala?",
+      "verdict": {
+        "action": "mask",
+        "masked": "co on tam *********?",
+        "terms": [
+          "pierdal"
+        ]
+      }
+    },
+    {
+      "text": "za chuja tego nie skończę",
+      "verdict": {
+        "action": "mask",
+        "masked": "za ***** tego nie skończę",
+        "terms": [
+          "chuj"
+        ]
+      }
+    },
+    {
+      "text": "ale się wkurwiłem 😡",
+      "verdict": {
+        "action": "mask",
+        "masked": "ale się ********* 😡",
+        "terms": [
+          "kurw"
+        ]
+      }
+    },
+    {
+      "text": "k u r w a",
+      "verdict": {
+        "action": "mask",
+        "masked": "* * * * *",
+        "terms": [
+          "kurw"
+        ]
+      }
+    },
+    {
+      "text": "ty pedale",
+      "verdict": {
+        "action": "mask",
+        "masked": "ty ******",
+        "terms": [
+          "pedale"
+        ]
+      }
+    },
+    {
+      "text": "what the fuck",
+      "verdict": {
+        "action": "mask",
+        "masked": "what the ****",
+        "terms": [
+          "fuck"
+        ]
+      }
+    },
+    {
+      "text": "zalepiasz je białymi pikselami",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "Hejka, miłego klikania ❤️",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "jak dołączyć do frakcji?",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "nie gram dziś",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "Niger to rzeka w Afryce",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "gwałt na płótnie, wszystko zamalowane",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "ten przestępca to pedofil, zgłaszam",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "Hitler na lekcji historii",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "@KurwaMac zrobisz logo niżej?",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "skibidi xdd",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "gramy w badmintona",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "admin pomóż",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "mam 1488 pikseli",
+      "verdict": {
+        "action": "block",
+        "term": "1488",
+        "category": "slur"
+      }
+    }
+  ],
+  "names": [
+    {
+      "name": "KILLALLNIGGERS",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "PEDALFAGGOTPEDAL",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "faggot",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "pedal_pusher",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "pedal",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "Pedałek",
+      "origin": "platform",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "1CWEL",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "cwel",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "n_i_g_g_e_r",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "KurwaMac",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "kurw",
+        "category": "vulgar"
+      }
+    },
+    {
+      "name": "c_i_p_a",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": false,
+        "term": "cipa",
+        "category": "vulgar"
+      }
+    },
+    {
+      "name": "Cipriano",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "PLVTuber_Admin",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": false,
+        "term": "plvtuber",
+        "category": "impersonation"
+      }
+    },
+    {
+      "name": "plvtuber_fan",
+      "origin": "platform",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Badminton_Pro",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Niger_fan",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "fagot_player",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Grzegorz_Brzeczyszczykiewicz",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "fan_1488",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": false,
+        "term": "1488",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "Kasia1987",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Hitler_Fan",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "hitler",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "ｎｉｇｇｅｒ",
+      "origin": "platform",
+      "verdict": {
+        "allowed": false,
+        "term": "nigger",
+        "category": "slur"
+      }
+    },
+    {
+      "name": "Zażółć_Gęślą",
+      "origin": "chosen",
+      "verdict": {
+        "allowed": true
+      }
+    }
+  ]
+}

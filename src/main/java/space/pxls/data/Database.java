@@ -290,6 +290,14 @@ public class Database {
                 "CREATE INDEX IF NOT EXISTS _ip_pair_days_b ON ip_pair_days (b);" +
                 "ALTER TABLE reports ADD COLUMN IF NOT EXISTS ip_days INT;")
                 .execute();
+            // PLVTuber: every chat message the word filter stopped (space.pxls.filter). Slur hits
+            // within the strike window decide how long the automatic chat ban is.
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS chat_filter_hits (" +
+                " id SERIAL PRIMARY KEY, uid INT NOT NULL, cmid INT, time INT NOT NULL," +
+                " term TEXT NOT NULL, category TEXT NOT NULL, action TEXT NOT NULL);" +
+                "CREATE INDEX IF NOT EXISTS _chat_filter_hits_uid ON chat_filter_hits (uid, time);")
+                .execute();
             // PLVTuber: staff see IPs only as short codes. The code mixes in a random secret kept
             // here, made once on first start, so it cannot be turned back into an IP by hashing
             // every address.
@@ -1537,6 +1545,40 @@ public class Database {
      */
     public void updateChatBanExpiry(User target, long expiry) {
         updateChatBanExpiry(target.getId(), expiry);
+    }
+
+    /**
+     * Stores a chat message the word filter blocked: kept for staff (reports show it), but
+     * already purged, so it never appears in anyone's chat or history.
+     * @return The message id.
+     */
+    public Integer createFilteredChatMessage(int authorID, long sentSeconds, String content, int replyingToId, boolean replyShouldMention, String reason) {
+        Integer cmid = createChatMessage(authorID, sentSeconds, content, "", replyingToId, replyShouldMention, true);
+        jdbi.useHandle(handle -> handle.createUpdate("UPDATE chat_messages SET purged = true, purged_by = 0, purge_reason = :reason WHERE id = :id")
+                .bind("reason", reason)
+                .bind("id", cmid)
+                .execute());
+        return cmid;
+    }
+
+    /** Records that the word filter stopped a message (see chat_filter_hits). */
+    public void insertChatFilterHit(int uid, Integer cmid, String term, String category, String action) {
+        jdbi.useHandle(handle -> handle.createUpdate("INSERT INTO chat_filter_hits (uid, cmid, time, term, category, action) VALUES (:uid, :cmid, (SELECT EXTRACT(EPOCH FROM NOW())), :term, :category, :action)")
+                .bind("uid", uid)
+                .bind("cmid", cmid)
+                .bind("term", term)
+                .bind("category", category)
+                .bind("action", action)
+                .execute());
+    }
+
+    /** Slur hits of one player since a time (epoch seconds): the strikes behind an automatic chat ban. */
+    public int countChatFilterSlurHits(int uid, long sinceSeconds) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT COUNT(*) FROM chat_filter_hits WHERE uid = :uid AND category = 'slur' AND time >= :since")
+                .bind("uid", uid)
+                .bind("since", sinceSeconds)
+                .mapTo(Integer.class)
+                .one());
     }
 
     /**

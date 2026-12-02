@@ -74,6 +74,15 @@ fi
 
 step "Building images locally"
 $DO_BACKEND && (cd "$PXLS" && docker build -q -t pxls-pxls-backend:latest . >/dev/null && echo "  pxls-pxls-backend built")
+# The word filter is a port of plvtuber-login's: refuse to ship one that disagrees with it.
+if $DO_BACKEND; then
+    if ! selftest=$(docker run --rm --entrypoint java pxls-pxls-backend:latest -cp /app/pxls.jar space.pxls.filter.WordRules 2>&1); then
+        echo "$selftest" | tail -20
+        echo "  word filter self-test failed: fix the port or re-export the cases (plvtuber-login: npm run export:word-rules)"
+        exit 1
+    fi
+    echo "  word filter self-test passed"
+fi
 $DO_WEB && (cd "$WEB" && docker build -q -t pxls-web-frontend:latest . >/dev/null && echo "  pxls-web-frontend built")
 
 IMAGES=(); $DO_BACKEND && IMAGES+=(pxls-pxls-backend:latest); $DO_WEB && IMAGES+=(pxls-web-frontend:latest)

@@ -18,6 +18,8 @@ import org.pac4j.undertow.context.UndertowSessionStore;
 import org.pac4j.undertow.context.UndertowWebContext;
 import org.pac4j.undertow.http.UndertowHttpActionAdapter;
 
+import space.pxls.filter.WordFilter;
+import space.pxls.filter.WordRules;
 import space.pxls.App;
 import space.pxls.data.*;
 import space.pxls.palette.Color;
@@ -924,7 +926,7 @@ public class WebHandler {
                             dbChatMessage.id,
                             authorName,
                             dbChatMessage.sent,
-                            App.getConfig().getBoolean("textFilter.enabled") && dbChatMessage.filtered_content.length() > 0
+                            App.getConfig().getBoolean("wordFilter.enabled") && dbChatMessage.filtered_content.length() > 0
                                     ? dbChatMessage.filtered_content
                                     : dbChatMessage.content,
                             dbChatMessage.replying_to_id,
@@ -1129,6 +1131,12 @@ public class WebHandler {
 
         if (!validateUsername(newName)) {
             sendBadRequest(exchange, "Username failed validation");
+            return;
+        }
+
+        // PLVTuber: a typed name, so the strictest check (staff look-alikes refused too).
+        if (WordRules.enabled() && !WordRules.get().filter().checkName(newName, WordFilter.Origin.CHOSEN).allowed()) {
+            sendBadRequest(exchange, "Tej nazwy nie można użyć. Wybierz inną.");
             return;
         }
 

@@ -7,7 +7,8 @@ import space.pxls.App;
 import space.pxls.data.DBFaction;
 import space.pxls.data.DBFactionSearch;
 import space.pxls.server.packets.http.UserProfileMinimal;
-import space.pxls.util.TextFilter;
+import space.pxls.filter.WordFilter;
+import space.pxls.filter.WordRules;
 
 import java.sql.Timestamp;
 import java.util.List;
@@ -67,7 +68,7 @@ public class Faction {
         if (!checkCodepoints(tag)) {
             return false;
         }
-        if (App.getConfig().getBoolean("textFilter.enabled") && TextFilter.getInstance().filterHit(tag)) {
+        if (!nameAllowed(tag)) {
             return false;
         }
         return true;
@@ -82,10 +83,18 @@ public class Faction {
         if (!checkCodepoints(name)) {
             return false;
         }
-        if (App.getConfig().getBoolean("textFilter.enabled") && TextFilter.getInstance().filterHit(name)) {
+        if (!nameAllowed(name)) {
             return false;
         }
         return true;
+    }
+
+    /**
+     * The word filter's name rules. Checked like a platform name: a faction called
+     * "PLVTuber fans" is fine, impersonation only matters for account names.
+     */
+    private static boolean nameAllowed(String text) {
+        return !WordRules.enabled() || WordRules.get().filter().checkName(text, WordFilter.Origin.PLATFORM).allowed();
     }
 
     public static boolean ValidateColor(Integer color) {

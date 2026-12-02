@@ -1,0 +1,761 @@
+{
+  "version": "e46ee6e294708989",
+  "terms": [
+    {
+      "term": "nigger",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "nigga",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "niglet",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "faggot",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "tranny",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "beaner",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "wetback",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "raghead",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "towelhead",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "killyourself",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "siegheil",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "heilhitler",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "whitepower",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "fag",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "fags",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kike",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kikes",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "chink",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "chinks",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "gook",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "darkie",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "paki",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kys",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kkk",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "1488",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "czarnuch",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cwel",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "zydostwo",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "parch",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "parchy",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "ukrop",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kacap",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "all"
+    },
+    {
+      "term": "hitler",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "nazi",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedophile",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "paedophile",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "retard",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedofil",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "gwalciciel",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "ciota",
+      "mode": "anywhere",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "coon",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "heil",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedo",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "rape",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "rapist",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "gwalt",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedal",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedaly",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedale",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedala",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedalem",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedalow",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedalom",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedalami",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedziu",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "pedzio",
+      "mode": "word",
+      "category": "slur",
+      "appliesTo": "names"
+    },
+    {
+      "term": "retard",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "ciota",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedal",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedaly",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedale",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedala",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedalem",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedalow",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedalom",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedalami",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedziu",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "pedzio",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "chat"
+    },
+    {
+      "term": "kurw",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kurv",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "chuj",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "huj",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "jeba",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "jebi",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "jebn",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "jebc",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "pojeb",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "zjeb",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "jebak",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "pierdol",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "pierdal",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "pizd",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "kutas",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "dziwk",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "sukinsyn",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "ruchac",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "ruchani",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "ruchacz",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cipsk",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cipa",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cipka",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cipy",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "fiut",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "szmata",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "szmato",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "dupek",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "jebie",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "fuck",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cunt",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "whore",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "pornhub",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "motherfucker",
+      "mode": "anywhere",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "porn",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "porno",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "slut",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cum",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cock",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "dick",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "pussy",
+      "mode": "word",
+      "category": "vulgar",
+      "appliesTo": "all"
+    },
+    {
+      "term": "plvtuber",
+      "mode": "anywhere",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "plvt",
+      "mode": "anywhere",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "administrator",
+      "mode": "anywhere",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "admin",
+      "mode": "anywhere",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "moderator",
+      "mode": "anywhere",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "mod",
+      "mode": "word",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "staff",
+      "mode": "word",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "support",
+      "mode": "word",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "wsparcie",
+      "mode": "word",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "obsluga",
+      "mode": "word",
+      "category": "impersonation",
+      "appliesTo": "names"
+    },
+    {
+      "term": "badminton",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    },
+    {
+      "term": "scunthorpe",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    },
+    {
+      "term": "shitake",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    },
+    {
+      "term": "cocktail",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    },
+    {
+      "term": "hancock",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    },
+    {
+      "term": "peacock",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    },
+    {
+      "term": "shujin",
+      "mode": "allow",
+      "category": "other",
+      "appliesTo": "all"
+    }
+  ]
+}

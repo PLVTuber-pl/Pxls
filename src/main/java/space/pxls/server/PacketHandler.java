@@ -17,7 +17,9 @@ import space.pxls.server.packets.socket.*;
 import space.pxls.user.Faction;
 import space.pxls.user.IpBanGuard;
 import space.pxls.user.User;
-import space.pxls.util.TextFilter;
+import space.pxls.filter.ChatFilterEnforcer;
+import space.pxls.filter.WordFilter;
+import space.pxls.filter.WordRules;
 import space.pxls.util.RateLimitFactory;
 
 import java.io.*;
@@ -436,10 +438,18 @@ public class PacketHandler {
                     toSend = toSend.trim();
                 Faction usersFaction = user.fetchDisplayedFaction();
                 String toFilter = "";
-                if (App.getConfig().getBoolean("textFilter.enabled")) {
-                    TextFilter.FilterResult result = TextFilter.getInstance().filter(toSend);
-                    toSend = result.filterHit ? result.filtered : result.original;
-                    toFilter = toSend;
+                if (WordRules.enabled()) {
+                    // Slurs: not shown, automatic chat ban, report (ChatFilterEnforcer).
+                    // Swearing: shown with the words starred out; the original stays in `content`.
+                    WordFilter.ChatVerdict verdict = WordRules.get().filter().checkChat(toSend);
+                    if (verdict.action() == WordFilter.ChatAction.BLOCK) {
+                        ChatFilterEnforcer.onBlocked(user, toSend, verdict, nowMS, replyingToId, replyShouldMention);
+                        return;
+                    }
+                    if (verdict.action() == WordFilter.ChatAction.MASK) {
+                        toSend = verdict.masked();
+                        toFilter = toSend;
+                    }
                 }
                 var messageHasLinkPattern = Pattern.compile("((?!-))(xn--)?[a-z0-9 ][a-z0-9_ -]{0,61}[a-z0-9 ]{0,1}\\.(xn--)?([a-z0-9-]{1,61}|[a-z0-9 -]{1,30}\\.[a-z ]{2,})", Pattern.MULTILINE);
                 var messageHasLink = messageHasLinkPattern.matcher(message).find();

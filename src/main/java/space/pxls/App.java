@@ -100,6 +100,7 @@ public class App {
         userManager = new UserManager();
         eventWindow = new space.pxls.event.EventWindow();
         eventWindow.start();
+        space.pxls.filter.WordRules.get().start();
 
         loadRoles();
 
@@ -591,9 +592,21 @@ public class App {
                 } else {
                     System.out.println("ChatPurge USER [AMOUNT ]REASON");
                 }
-            } else if (token[0].equalsIgnoreCase("cf")) {
-                String z = line.substring(token[0].length() + 1);
-                System.out.printf("running chat filter against '%s'%nResult: %s%n", z, TextFilter.getInstance().filter(z, true));
+            } else if (token[0].equalsIgnoreCase("cf") || token[0].equalsIgnoreCase("wordfilter")) {
+                // cf <text>: how the word filter treats it in chat and as a name. wordfilter selftest: port vs login.
+                String rest = line.length() > token[0].length() ? line.substring(token[0].length() + 1) : "";
+                var wordRules = space.pxls.filter.WordRules.get();
+                if (rest.equalsIgnoreCase("selftest")) {
+                    var failures = space.pxls.filter.WordRules.selfTest();
+                    failures.forEach(System.out::println);
+                    System.out.println(failures.isEmpty() ? "Word filter self-test: all cases agree with login" : failures.size() + " case(s) disagree");
+                } else {
+                    var f = wordRules.filter();
+                    System.out.printf("Word filter: %d terms, version %s (%s)%n", f.size(), f.version(), wordRules.source());
+                    if (!rest.isEmpty()) {
+                        System.out.printf("chat: %s%nname: %s%n", f.checkChat(rest), f.checkName(rest, space.pxls.filter.WordFilter.Origin.CHOSEN));
+                    }
+                }
             } else if (token[0].equalsIgnoreCase("reloadUsers")) {
                 System.out.println("Working... (may cause some lag)");
                 userManager.reload();
@@ -787,7 +800,8 @@ public class App {
         stackMaxStacked = App.getConfig().getInt("stacking.maxStacked");
         userIdleTimeout = App.getConfig().getDuration("userIdleTimeout", TimeUnit.MILLISECONDS);
 
-        TextFilter.getInstance().reload();
+        // Picks up a changed wordFilter.rulesUrl; the poller itself reloads the terms.
+        if (database != null) space.pxls.filter.WordRules.get().start();
 
         if (server != null) {
             server.reloadLoginService();
