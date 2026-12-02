@@ -12,6 +12,7 @@ import space.pxls.palette.Color;
 import space.pxls.server.packets.socket.ServerReportUpdated;
 import space.pxls.user.User;
 import space.pxls.util.AuthReader;
+import space.pxls.util.MD5;
 
 import java.util.ArrayList;
 import java.util.Deque;
@@ -19,6 +20,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * PLVTuber: reports in the mod panel.
@@ -89,7 +92,7 @@ public class ReportsHandler {
             this.pixelColor = colorHex(r.pixelColor);
             this.pixelTime = r.pixelTime;
             this.pixelCurrent = r.pixelCurrent;
-            this.message = r.message;
+            this.message = "system".equals(r.kind) ? maskIps(r.message) : r.message;
             this.chatMessage = r.chatMessage;
             this.chatMessageId = r.chatMessageId;
             this.claimedBy = people.get(r.claimedBy);
@@ -270,6 +273,23 @@ public class ReportsHandler {
         if (id <= 0 || people.containsKey(id)) return;
         User user = App.getUserManager().getByID(id);
         if (user != null) people.put(id, new Person(user));
+    }
+
+    private static final Pattern AUTH_IP = Pattern.compile("AuthIP: ([0-9A-Fa-f:.]+)");
+
+    /**
+     * Automatic reports carry the raw IP ("AuthIP: 1.2.3.4"). Staff see the same short hash
+     * as in the same-IP list instead, which is enough to match accounts.
+     */
+    static String maskIps(String message) {
+        if (message == null) return null;
+        Matcher m = AUTH_IP.matcher(message);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            m.appendReplacement(out, Matcher.quoteReplacement("IP: " + MD5.compute(m.group(1)).substring(0, 8)));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     private static String colorHex(Integer index) {
