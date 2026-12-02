@@ -168,7 +168,11 @@ public class PacketHandler {
     private void handleShadowBanMe(WebSocketChannel channel, User user, ClientShadowBanMe obj) {
         if (!user.isBanned() && !user.isShadowBanned()) {
             App.getDatabase().insertAdminLog(user.getId(), String.format("shadowban %s with reason: self-shadowban via script; %s", user.getName(), obj.getReason()));
+            int pixels = user.getPixelCount();
             user.shadowBan(String.format("auto-ban via script; %s", obj.getReason()), 999*24*3600, user);
+            reportAutoBan(user, String.format(
+                    "Automatyczny shadowban: strona wykryła bota (%s). Gracz tego nie widzi, jego piksele (%d) zostały cofnięte. Sprawdź, czy to nie pomyłka.",
+                    clientReason(obj.getReason()), pixels));
         }
     }
 
@@ -177,7 +181,27 @@ public class PacketHandler {
             String app = obj.getReason();
             App.getDatabase().insertAdminLog(user.getId(), String.format("permaban %s with reason: auto-ban via script; %s", user.getName(), app));
             user.ban(0, String.format("auto-ban via script; %s", app), 0, user);
+            reportAutoBan(user, String.format(
+                    "Automatyczny ban stały: strona wykryła bota (%s). Piksele (%d) zostały na płótnie. Sprawdź, czy to nie pomyłka, i zdecyduj o cofnięciu.",
+                    clientReason(app), user.getPixelCount()));
         }
+    }
+
+    /**
+     * Files an automatic report so a ban the page triggered by itself shows up in Zgłoszenia,
+     * not only in the admin log.
+     */
+    private void reportAutoBan(User user, String message) {
+        Integer rid = App.getDatabase().insertServerReport(user.getId(), message);
+        if (rid != null)
+            App.getServer().broadcastToStaff(new ServerReceivedReport(rid, ServerReceivedReport.REPORT_TYPE_CANVAS));
+    }
+
+    /** The detection reason comes from the client, so keep it short and one line. */
+    private static String clientReason(String reason) {
+        if (reason == null || reason.isBlank()) return "bez powodu";
+        String oneLine = reason.replaceAll("\\s+", " ").trim();
+        return oneLine.length() > 80 ? oneLine.substring(0, 80) + "…" : oneLine;
     }
 
     private void handlePlacementOverrides(WebSocketChannel channel, User user, ClientAdminPlacementOverrides obj) {
