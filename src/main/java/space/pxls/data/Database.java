@@ -299,6 +299,22 @@ public class Database {
                 " REPLACE(gen_random_uuid()::TEXT, '-', '') || REPLACE(gen_random_uuid()::TEXT, '-', ''))" +
                 " ON CONFLICT (key) DO NOTHING;")
                 .execute();
+            // PLVTuber: what counts as "one IP" for codes, same-IP links and IP bans. IPv4: the
+            // address. IPv6: its /64 block, which belongs to one connection (a home line or one
+            // phone) while the address inside it changes every day or so (privacy addresses).
+            // IPv4-mapped IPv6 addresses stay single addresses. The code hashes this group, so
+            // IPv4 codes are unchanged and every address of one IPv6 block shares one code.
+            // Plain JDBC: jdbi would read the colons in the IPv6 literal as named parameters.
+            try (java.sql.Statement st = handle.getConnection().createStatement()) {
+                st.execute(
+                    "CREATE OR REPLACE FUNCTION plvtuber_ip_group(ip INET) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $f$" +
+                    " SELECT CASE WHEN family(ip) = 6 AND NOT (ip << '::ffff:0:0/96'::INET)" +
+                    " THEN HOST(NETWORK(SET_MASKLEN(ip, 64))) || '/64' ELSE HOST(ip) END $f$;" +
+                    "CREATE OR REPLACE FUNCTION plvtuber_ip_code(ip INET) RETURNS TEXT LANGUAGE SQL STABLE AS $f$" +
+                    " SELECT LEFT(MD5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || plvtuber_ip_group(ip)), 8) $f$;");
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Could not create the IP group functions", e);
+            }
             // Automatic IP-match reports used to store the raw IP ("AuthIP: 1.2.3.4"). Rewrite any
             // left to the same short code staff see; new reports are written that way already.
             handle.createUpdate(
@@ -335,6 +351,26 @@ public class Database {
             // PLVTuber: how far back the current ban undid the player's pixels (seconds, 0 = not),
             // so the ban notice can say so.
             handle.createUpdate("ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_rollback INT NOT NULL DEFAULT 0;")
+                .execute();
+            // PLVTuber: IP bans. Staff ban an IP by the same short code they see in the panel, so
+            // no real IP is ever typed or stored; a connection matches when its IP hashes to the
+            // code. ip_ban_hits lists the accounts each ban caught (one report per account).
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS ip_bans (" +
+                "id SERIAL PRIMARY KEY," +
+                "code CHAR(8) NOT NULL," +
+                "reason TEXT NOT NULL," +
+                "created_by INT NOT NULL," +
+                "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()," +
+                "expires_at TIMESTAMPTZ," +
+                "lifted_by INT," +
+                "lifted_at TIMESTAMPTZ);" +
+                "CREATE INDEX IF NOT EXISTS _ip_bans_code ON ip_bans (code);" +
+                "CREATE TABLE IF NOT EXISTS ip_ban_hits (" +
+                "ban_id INT NOT NULL REFERENCES ip_bans(id) ON DELETE CASCADE," +
+                "uid INT NOT NULL," +
+                "at TIMESTAMPTZ NOT NULL DEFAULT NOW()," +
+                "PRIMARY KEY (ban_id, uid));")
                 .execute();
         });
     }
@@ -1294,7 +1330,9 @@ public class Database {
      * @return A list of the found {@link User} IDs.
      */
     public List<Integer> getDuplicateUsers(int who, String ip) {
-        return jdbi.withHandle(handle -> handle.select("SELECT id FROM users WHERE (last_ip = :ip::INET OR signup_ip = :ip::INET) AND id <> :who")
+        // PLVTuber: same IP group (an IPv6 /64 counts as one IP, see plvtuber_ip_group)
+        return jdbi.withHandle(handle -> handle.select("SELECT id FROM users WHERE (plvtuber_ip_group(last_ip) = plvtuber_ip_group(:ip::INET)" +
+                " OR plvtuber_ip_group(signup_ip) = plvtuber_ip_group(:ip::INET)) AND id <> :who")
                 .bind("ip", ip)
                 .bind("who", who)
                 .mapTo(Integer.class)
@@ -2328,29 +2366,29 @@ public class Database {
                 .first());
     }
 
-    private volatile String ipHashSecret;
+    private final java.util.concurrent.ConcurrentHashMap<String, String> ipCodeCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
-     * The short code staff see instead of an IP: the first 8 hex digits of MD5(secret + ip),
-     * the same as the SQL in {@link #getIpSharingUsers(int)}.
+     * The short code staff see instead of an IP: plvtuber_ip_code in SQL (first 8 hex digits of
+     * MD5(secret + IP group), an IPv6 /64 counting as one IP). Computed by Postgres so it always
+     * matches the codes in SQL lists, the scripts and IP bans.
      */
     public String ipCode(String ip) {
-        if (ipHashSecret == null) {
-            ipHashSecret = jdbi.withHandle(handle -> handle.createQuery("SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret'")
+        if (ip == null) return null;
+        String cached = ipCodeCache.get(ip);
+        if (cached != null) return cached;
+        String code;
+        try {
+            code = jdbi.withHandle(handle -> handle.createQuery("SELECT plvtuber_ip_code(CAST(:ip AS INET))")
+                    .bind("ip", ip)
                     .mapTo(String.class)
                     .one());
+        } catch (org.jdbi.v3.core.statement.UnableToExecuteStatementException e) {
+            return "????????";
         }
-        // Must equal left(md5(secret || host(ip)), 8) in scripts/check-alts.sh. MD5.compute salts with the
-        // current time, which made every report show a different code for the same IP.
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("MD5")
-                    .digest((ipHashSecret + ip).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder();
-            for (int i = 0; i < 4; i++) hex.append(String.format("%02x", digest[i]));
-            return hex.toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        if (ipCodeCache.size() > 20_000) ipCodeCache.clear();
+        ipCodeCache.put(ip, code);
+        return code;
     }
 
     /**
@@ -2449,11 +2487,12 @@ public class Database {
                 "  SELECT ip FROM ip_log WHERE \"user\" = :who" +
                 "  UNION SELECT signup_ip FROM users WHERE id = :who AND signup_ip IS NOT NULL" +
                 "  UNION SELECT last_ip FROM users WHERE id = :who AND last_ip IS NOT NULL)," +
+                " my_groups AS (SELECT DISTINCT plvtuber_ip_group(ip) AS g FROM my_ips)," +
                 " others AS (" +
-                "  SELECT \"user\" AS id, ip FROM ip_log WHERE ip IN (SELECT ip FROM my_ips)" +
-                "  UNION SELECT id, signup_ip FROM users WHERE signup_ip IN (SELECT ip FROM my_ips)" +
-                "  UNION SELECT id, last_ip FROM users WHERE last_ip IN (SELECT ip FROM my_ips))" +
-                " SELECT id, LEFT(MD5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || HOST(ip)), 8) AS ip_hash" +
+                "  SELECT \"user\" AS id, ip FROM ip_log WHERE plvtuber_ip_group(ip) IN (SELECT g FROM my_groups)" +
+                "  UNION SELECT id, signup_ip FROM users WHERE plvtuber_ip_group(signup_ip) IN (SELECT g FROM my_groups)" +
+                "  UNION SELECT id, last_ip FROM users WHERE plvtuber_ip_group(last_ip) IN (SELECT g FROM my_groups))" +
+                " SELECT DISTINCT id, plvtuber_ip_code(ip) AS ip_hash" +
                 " FROM others ORDER BY id")
                 .bind("who", who)
                 .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("id"), rs.getString("ip_hash")))
@@ -2573,5 +2612,134 @@ public class Database {
             .bind("who", who)
             .bind("message", message)
             .execute());
+    }
+
+    // --- PLVTuber: IP bans ------------------------------------------------------------------
+
+    /** The keyed short code of an IP, as staff see it (see {@link #ipCode} and plvtuber_ip_code). */
+    private static final String IP_CODE_SQL = "plvtuber_ip_code(%s)";
+
+    public static final class IpBan {
+        public final int id;
+        public final String code;
+        public final String reason;
+        public final int createdById;
+        public final String createdBy;
+        public final long createdAt;
+        public final long expiresAt;
+        public final String liftedBy;
+        public final long liftedAt;
+        public final List<String> caught;
+
+        IpBan(ResultSet rs) throws java.sql.SQLException {
+            this.id = rs.getInt("id");
+            this.code = rs.getString("code");
+            this.reason = rs.getString("reason");
+            this.createdById = rs.getInt("created_by");
+            this.createdBy = rs.getString("created_by_name");
+            this.createdAt = rs.getLong("created_s");
+            this.expiresAt = rs.getLong("expires_s");
+            this.liftedBy = rs.getString("lifted_by_name");
+            this.liftedAt = rs.getLong("lifted_s");
+            java.sql.Array names = rs.getArray("caught");
+            this.caught = names == null ? List.of() : List.of((String[]) names.getArray());
+        }
+
+        /** Not lifted and not past its end. */
+        public boolean isActive() {
+            return liftedAt == 0 && (expiresAt == 0 || expiresAt * 1000L > System.currentTimeMillis());
+        }
+    }
+
+    private static final String IP_BAN_COLUMNS =
+        "b.id, b.code, b.reason, b.created_by, cu.username AS created_by_name, lu.username AS lifted_by_name," +
+        " COALESCE(EXTRACT(EPOCH FROM b.created_at), 0)::BIGINT AS created_s," +
+        " COALESCE(EXTRACT(EPOCH FROM b.expires_at), 0)::BIGINT AS expires_s," +
+        " COALESCE(EXTRACT(EPOCH FROM b.lifted_at), 0)::BIGINT AS lifted_s," +
+        " ARRAY(SELECT hu.username FROM ip_ban_hits h JOIN users hu ON hu.id = h.uid WHERE h.ban_id = b.id ORDER BY h.at) AS caught" +
+        " FROM ip_bans b LEFT JOIN users cu ON cu.id = b.created_by LEFT JOIN users lu ON lu.id = b.lifted_by";
+
+    /** The active ban on this IP, if any (the one that lasts longest). */
+    public Optional<IpBan> findActiveIpBan(String ip) {
+        try {
+            return jdbi.withHandle(handle -> handle.createQuery(
+                    "SELECT " + IP_BAN_COLUMNS +
+                    " WHERE b.code = " + String.format(IP_CODE_SQL, "CAST(:ip AS INET)") +
+                    " AND b.lifted_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > NOW())" +
+                    " ORDER BY b.expires_at DESC NULLS FIRST LIMIT 1")
+                .bind("ip", ip)
+                .map((rs, ctx) -> new IpBan(rs))
+                .findOne());
+        } catch (org.jdbi.v3.core.statement.UnableToExecuteStatementException e) {
+            // not a valid address (should not happen, IPReader gives one)
+            return Optional.empty();
+        }
+    }
+
+    /** Active bans first, then those that ended in the last 30 days. */
+    public List<IpBan> listIpBans() {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT " + IP_BAN_COLUMNS +
+                " WHERE b.lifted_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > NOW())" +
+                "    OR COALESCE(b.lifted_at, b.expires_at) > NOW() - INTERVAL '30 days'" +
+                " ORDER BY (b.lifted_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > NOW())) DESC, b.created_at DESC" +
+                " LIMIT 200")
+            .map((rs, ctx) -> new IpBan(rs))
+            .list());
+    }
+
+    /** Player accounts (not staff) that ever used an IP with this code, oldest first. */
+    public List<String> accountsOnIpCode(String code) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT u.username FROM users u WHERE u.id IN (" +
+                "  SELECT \"user\" FROM ip_log WHERE " + String.format(IP_CODE_SQL, "ip") + " = :code" +
+                "  UNION SELECT id FROM users WHERE signup_ip IS NOT NULL AND " + String.format(IP_CODE_SQL, "signup_ip") + " = :code" +
+                "  UNION SELECT id FROM users WHERE last_ip IS NOT NULL AND " + String.format(IP_CODE_SQL, "last_ip") + " = :code)" +
+                " ORDER BY u.signup_time")
+            .bind("code", code)
+            .mapTo(String.class)
+            .list());
+    }
+
+    /**
+     * @param days days until it ends, 0 = until lifted
+     * @return the new ban's id
+     */
+    public int createIpBan(String code, String reason, int createdBy, int days) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "INSERT INTO ip_bans (code, reason, created_by, expires_at)" +
+                " VALUES (:code, :reason, :by, CASE WHEN :days > 0 THEN NOW() + :days * INTERVAL '1 day' ELSE NULL END)" +
+                " RETURNING id")
+            .bind("code", code)
+            .bind("reason", reason)
+            .bind("by", createdBy)
+            .bind("days", days)
+            .mapTo(Integer.class)
+            .one());
+    }
+
+    public Optional<IpBan> getIpBan(int id) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT " + IP_BAN_COLUMNS + " WHERE b.id = :id")
+            .bind("id", id)
+            .map((rs, ctx) -> new IpBan(rs))
+            .findOne());
+    }
+
+    /** @return whether an active ban was lifted */
+    public boolean liftIpBan(int id, int liftedBy) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "UPDATE ip_bans SET lifted_at = NOW(), lifted_by = :by WHERE id = :id AND lifted_at IS NULL")
+            .bind("id", id)
+            .bind("by", liftedBy)
+            .execute()) > 0;
+    }
+
+    /** @return true the first time this ban catches this account */
+    public boolean recordIpBanHit(int banId, int uid) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "INSERT INTO ip_ban_hits (ban_id, uid) VALUES (:ban, :uid) ON CONFLICT DO NOTHING")
+            .bind("ban", banId)
+            .bind("uid", uid)
+            .execute()) > 0;
     }
 }

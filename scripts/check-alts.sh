@@ -2,6 +2,7 @@
 #
 # Read-only look at one Pixelki player: their accounts on shared IPs and how fast they place.
 # Nothing is changed. IPs are shown as the same short codes as the mod panel (keyed, not reversible), so the output can be pasted around.
+# An IPv6 /64 block counts as one IP (plvtuber_ip_group, made by the Pxls backend on start).
 #
 # Usage: scripts/check-alts.sh <username> [hours=24]
 
@@ -13,7 +14,7 @@ HOURS="${2:-24}"
 
 ssh roshi-server 'export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock; cd ~/Pxls && docker-compose exec -T postgres psql -U pxls -d pxls -P pager=off -v ON_ERROR_STOP=1' <<SQL
 \echo == The account
-SELECT id, username, sub, signup_time, left(md5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || host(signup_ip)),8) AS signup_ip, left(md5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || host(last_ip)),8) AS last_ip,
+SELECT id, username, sub, signup_time, plvtuber_ip_code(signup_ip) AS signup_ip, plvtuber_ip_code(last_ip) AS last_ip,
        ban_expiry, is_shadow_banned, (SELECT count(*) FROM pixels p WHERE p.who = u.id) AS pixels
 FROM users u WHERE username = '$NAME';
 
@@ -22,10 +23,11 @@ WITH me AS (SELECT id FROM users WHERE username = '$NAME'),
      my_ips AS (SELECT ip FROM ip_log WHERE "user" = (SELECT id FROM me)
                 UNION SELECT signup_ip FROM users WHERE id = (SELECT id FROM me) AND signup_ip IS NOT NULL
                 UNION SELECT last_ip FROM users WHERE id = (SELECT id FROM me) AND last_ip IS NOT NULL),
-     others AS (SELECT "user" AS id, ip FROM ip_log WHERE ip IN (SELECT ip FROM my_ips)
-                UNION SELECT id, signup_ip FROM users WHERE signup_ip IN (SELECT ip FROM my_ips)
-                UNION SELECT id, last_ip FROM users WHERE last_ip IN (SELECT ip FROM my_ips))
-SELECT u.id, u.username, u.signup_time, string_agg(DISTINCT left(md5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || host(o.ip)),8), ',') AS shared_ips,
+     my_groups AS (SELECT DISTINCT plvtuber_ip_group(ip) AS g FROM my_ips),
+     others AS (SELECT "user" AS id, ip FROM ip_log WHERE plvtuber_ip_group(ip) IN (SELECT g FROM my_groups)
+                UNION SELECT id, signup_ip FROM users WHERE plvtuber_ip_group(signup_ip) IN (SELECT g FROM my_groups)
+                UNION SELECT id, last_ip FROM users WHERE plvtuber_ip_group(last_ip) IN (SELECT g FROM my_groups))
+SELECT u.id, u.username, u.signup_time, string_agg(DISTINCT plvtuber_ip_code(o.ip), ',') AS shared_ips,
        (SELECT count(*) FROM pixels p WHERE p.who = u.id) AS pixels,
        (SELECT max(time) FROM pixels p WHERE p.who = u.id) AS last_pixel
 FROM others o JOIN users u ON u.id = o.id

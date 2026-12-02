@@ -4,6 +4,7 @@ import io.undertow.websockets.core.WebSocketChannel;
 import space.pxls.App;
 import space.pxls.data.Database;
 import space.pxls.server.packets.socket.ServerReceivedReport;
+import space.pxls.user.IpBanGuard;
 import space.pxls.user.User;
 
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ public class UserAuthedTask implements Runnable {
         lastIPAlert();
         updateLastIP();
         maybeLogLastIP();
+        IpBanGuard.enforce(user, authIP);
     }
 
     // PLVTuber: staff (anyone with the mod panel) never get an automatic IP-match report, and
