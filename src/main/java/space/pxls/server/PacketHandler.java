@@ -15,6 +15,7 @@ import space.pxls.data.DBPixelPlacementFull;
 import space.pxls.server.packets.chat.*;
 import space.pxls.server.packets.socket.*;
 import space.pxls.user.Faction;
+import space.pxls.user.IpBanGuard;
 import space.pxls.user.User;
 import space.pxls.util.TextFilter;
 import space.pxls.util.RateLimitFactory;
@@ -117,6 +118,9 @@ public class PacketHandler {
 
     public void accept(WebSocketChannel channel, User user, Object obj, String ip) {
         if (user == null) return;
+        // PLVTuber: an IP ban made while the player is online catches them at their next action
+        if ((obj instanceof ClientPlace || obj instanceof ClientUndo || obj instanceof ClientChatMessage)
+                && IpBanGuard.enforce(user, ip)) return;
         if (obj instanceof ClientPlace && user.hasPermission("board.place")) handlePlace(channel, user, ((ClientPlace) obj), ip);
         if (obj instanceof ClientCursor) cursors.update(user, ((ClientCursor) obj).getX(), ((ClientCursor) obj).getY());
         if (obj instanceof ClientUndo && user.hasPermission("board.undo")) handleUndo(channel, user, ((ClientUndo) obj), ip);

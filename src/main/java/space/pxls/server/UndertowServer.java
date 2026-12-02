@@ -51,6 +51,7 @@ public class UndertowServer {
     private final ReportsHandler reportsHandler = new ReportsHandler();
     private final ApiTokensHandler apiTokensHandler = new ApiTokensHandler();
     private final StaffActionsHandler staffActions = new StaffActionsHandler();
+    private final IpBansHandler ipBansHandler = new IpBansHandler();
     private ConcurrentHashMap<Integer, User> authedUsers = new ConcurrentHashMap<Integer, User>();
     private final Config authConfig;
 
@@ -105,6 +106,10 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/admin/tokens/create", "apitokens.use", new AllowedMethodsHandler(apiTokensHandler::create, Methods.POST))
                 .addPermGatedPrefixPath("/admin/tokens/revoke", "apitokens.use", new AllowedMethodsHandler(apiTokensHandler::revoke, Methods.POST))
                 .addPermGatedPrefixPath("/admin/tokens", "apitokens.use", new AllowedMethodsHandler(apiTokensHandler::list, Methods.GET))
+                .addPermGatedPrefixPath("/admin/ipbans/add", "ipbans.manage", new AllowedMethodsHandler(ipBansHandler::add, Methods.POST))
+                .addPermGatedPrefixPath("/admin/ipbans/lift", "ipbans.manage", new AllowedMethodsHandler(ipBansHandler::lift, Methods.POST))
+                .addPermGatedPrefixPath("/admin/ipbans/accounts", "reports.view", new AllowedMethodsHandler(ipBansHandler::accounts, Methods.GET))
+                .addPermGatedPrefixPath("/admin/ipbans", "reports.view", new AllowedMethodsHandler(ipBansHandler::list, Methods.GET))
                 .addPermGatedPrefixPath("/admin/alert", "user.alert", new AllowedMethodsHandler(staffActions::alert, Methods.POST))
                 .addPermGatedPrefixPath("/admin/roles", "user.roles", staffActions::roles)
                 .addPermGatedPrefixPath("/admin/delete", "chat.delete", webHandler::deleteChatMessage)
