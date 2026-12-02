@@ -14,6 +14,8 @@ public class UserInfo {
     public Boolean banned;
     public Long banExpiry;
     public String banReason;
+    /** PLVTuber: seconds of pixels the current ban rolled back (0 = none), for the ban notice. */
+    public Integer banRollback;
     public String method;
     public PlacementOverrides placementOverrides;
     public Boolean chatBanned;

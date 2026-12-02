@@ -332,6 +332,10 @@ public class Database {
                 "revoked_at TIMESTAMPTZ);" +
                 "CREATE INDEX IF NOT EXISTS _api_tokens_uid ON api_tokens (uid);")
                 .execute();
+            // PLVTuber: how far back the current ban undid the player's pixels (seconds, 0 = not),
+            // so the ban notice can say so.
+            handle.createUpdate("ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_rollback INT NOT NULL DEFAULT 0;")
+                .execute();
         });
     }
 
@@ -1077,6 +1081,22 @@ public class Database {
      * @param who The {@link User}'s ID.
      * @return The {@link User}'s ban reason.
      */
+    /** PLVTuber: seconds of pixels the current ban rolled back (0 = none). */
+    public int getUserBanRollback(int who) {
+        return jdbi.withHandle(handle -> handle.select("SELECT ban_rollback FROM users WHERE id = :who")
+                .bind("who", who)
+                .mapTo(Integer.class)
+                .findFirst()
+                .orElse(0));
+    }
+
+    public void setUserBanRollback(int who, int seconds) {
+        jdbi.useHandle(handle -> handle.createUpdate("UPDATE users SET ban_rollback = :seconds WHERE id = :who")
+                .bind("who", who)
+                .bind("seconds", Math.max(0, seconds))
+                .execute());
+    }
+
     public String getUserBanReason(int who) {
         return jdbi.withHandle(handle -> handle.select("SELECT ban_reason FROM users WHERE id = :who")
                 .bind("who", who)

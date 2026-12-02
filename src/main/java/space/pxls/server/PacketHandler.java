@@ -70,7 +70,7 @@ public class PacketHandler {
 
     public void userdata(WebSocketChannel channel, User user) {
         if (user != null) {
-            server.send(channel, new ServerUserInfo(
+            ServerUserInfo info = new ServerUserInfo(
                     user.getName(),
                     user.getAllRoles(),
                     user.getPixelCount(),
@@ -88,7 +88,9 @@ public class PacketHandler {
                     user.getVisibleLogins(),
                     user.getChatNameColor(),
                     user.getAllExternalLogins()
-            ));
+            );
+            info.banRollback = user.isBanned() ? user.getBanRollbackSeconds() : 0;
+            server.send(channel, info);
             sendAvailablePixels(channel, user, "auth");
         }
     }

@@ -321,6 +321,11 @@ public class User {
         removeRoles(List.of(role), skipSendUserData);
     }
 
+    /** PLVTuber: seconds of pixels the current ban rolled back (0 = none). */
+    public int getBanRollbackSeconds() {
+        return App.getDatabase().getUserBanRollback(this.id);
+    }
+
     public String getBanReason() {
         return App.getDatabase().getUserBanReason(this.id);
     }
@@ -558,6 +563,8 @@ public class User {
 
     public void ban(Integer timeFromNowSeconds, String reason, int rollbackTime, User banner) {
         setBanReason(reason);
+        // before the expiry, which sends the player their new state (ban notice)
+        App.getDatabase().setUserBanRollback(this.id, rollbackTime);
         setBanExpiryTime(timeFromNowSeconds, false);
         App.rollbackAfterBan(this, rollbackTime);
         long now = System.currentTimeMillis();
@@ -570,6 +577,7 @@ public class User {
     }
 
     public void unban(User whoUnbanned, String unbanReason, boolean shouldRevert) {
+        App.getDatabase().setUserBanRollback(this.id, 0);
         setBanExpiryTime(null);
         shadowBanned = false;
         App.getDatabase().updateUserShadowBanned(this, false);
