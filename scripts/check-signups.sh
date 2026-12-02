@@ -36,8 +36,8 @@ echo "== Pixelki accounts created in the window (sub = login account id; IPs has
 ssh roshi-server 'export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock; cd ~/Pxls && docker-compose exec -T postgres psql -U pxls -d pxls -P pager=off -v ON_ERROR_STOP=1' <<SQL
 SELECT u.id, u.username, u.sub,
        to_char((u.signup_time AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Europe/Warsaw', 'MM-DD HH24:MI:SS') AS signed_up,
-       left(md5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || host(u.signup_ip)),8) AS signup_ip,
-       (SELECT string_agg(DISTINCT left(md5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || host(l.ip)),8), ',') FROM ip_log l WHERE l."user" = u.id) AS all_ips,
+       plvtuber_ip_code(u.signup_ip) AS signup_ip,
+       (SELECT string_agg(DISTINCT plvtuber_ip_code(l.ip), ',') FROM ip_log l WHERE l."user" = u.id) AS all_ips,
        (SELECT count(*) FROM pixels p WHERE p.who = u.id) AS pixels,
        to_char((SELECT (min(time) AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Europe/Warsaw' FROM pixels p WHERE p.who = u.id), 'HH24:MI:SS') AS first_pixel,
        to_char((SELECT (max(time) AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'Europe/Warsaw' FROM pixels p WHERE p.who = u.id), 'HH24:MI:SS') AS last_pixel,
@@ -47,8 +47,8 @@ WHERE (u.signup_time AT TIME ZONE current_setting('TimeZone')) BETWEEN '$FROM_IS
 ORDER BY u.signup_time;
 
 \echo == Of those, IPs shared by more than one account
-SELECT left(md5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || host(l.ip)),8) AS ip, count(DISTINCT l."user") AS accounts, string_agg(DISTINCT u.username, ', ') AS usernames
+SELECT plvtuber_ip_code(l.ip) AS ip, count(DISTINCT l."user") AS accounts, string_agg(DISTINCT u.username, ', ') AS usernames
 FROM ip_log l JOIN users u ON u.id = l."user"
 WHERE l."user" IN (SELECT id FROM users WHERE (signup_time AT TIME ZONE current_setting('TimeZone')) BETWEEN '$FROM_ISO'::timestamptz AND '$TO_ISO'::timestamptz)
-GROUP BY l.ip HAVING count(DISTINCT l."user") > 1 ORDER BY 2 DESC;
+GROUP BY plvtuber_ip_code(l.ip) HAVING count(DISTINCT l."user") > 1 ORDER BY 2 DESC;
 SQL

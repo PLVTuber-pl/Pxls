@@ -299,6 +299,22 @@ public class Database {
                 " REPLACE(gen_random_uuid()::TEXT, '-', '') || REPLACE(gen_random_uuid()::TEXT, '-', ''))" +
                 " ON CONFLICT (key) DO NOTHING;")
                 .execute();
+            // PLVTuber: what counts as "one IP" for codes, same-IP links and IP bans. IPv4: the
+            // address. IPv6: its /64 block, which belongs to one connection (a home line or one
+            // phone) while the address inside it changes every day or so (privacy addresses).
+            // IPv4-mapped IPv6 addresses stay single addresses. The code hashes this group, so
+            // IPv4 codes are unchanged and every address of one IPv6 block shares one code.
+            // Plain JDBC: jdbi would read the colons in the IPv6 literal as named parameters.
+            try (java.sql.Statement st = handle.getConnection().createStatement()) {
+                st.execute(
+                    "CREATE OR REPLACE FUNCTION plvtuber_ip_group(ip INET) RETURNS TEXT LANGUAGE SQL IMMUTABLE AS $f$" +
+                    " SELECT CASE WHEN family(ip) = 6 AND NOT (ip << '::ffff:0:0/96'::INET)" +
+                    " THEN HOST(NETWORK(SET_MASKLEN(ip, 64))) || '/64' ELSE HOST(ip) END $f$;" +
+                    "CREATE OR REPLACE FUNCTION plvtuber_ip_code(ip INET) RETURNS TEXT LANGUAGE SQL STABLE AS $f$" +
+                    " SELECT LEFT(MD5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || plvtuber_ip_group(ip)), 8) $f$;");
+            } catch (java.sql.SQLException e) {
+                throw new IllegalStateException("Could not create the IP group functions", e);
+            }
             // Automatic IP-match reports used to store the raw IP ("AuthIP: 1.2.3.4"). Rewrite any
             // left to the same short code staff see; new reports are written that way already.
             handle.createUpdate(
@@ -1294,7 +1310,9 @@ public class Database {
      * @return A list of the found {@link User} IDs.
      */
     public List<Integer> getDuplicateUsers(int who, String ip) {
-        return jdbi.withHandle(handle -> handle.select("SELECT id FROM users WHERE (last_ip = :ip::INET OR signup_ip = :ip::INET) AND id <> :who")
+        // PLVTuber: same IP group (an IPv6 /64 counts as one IP, see plvtuber_ip_group)
+        return jdbi.withHandle(handle -> handle.select("SELECT id FROM users WHERE (plvtuber_ip_group(last_ip) = plvtuber_ip_group(:ip::INET)" +
+                " OR plvtuber_ip_group(signup_ip) = plvtuber_ip_group(:ip::INET)) AND id <> :who")
                 .bind("ip", ip)
                 .bind("who", who)
                 .mapTo(Integer.class)
@@ -2328,29 +2346,29 @@ public class Database {
                 .first());
     }
 
-    private volatile String ipHashSecret;
+    private final java.util.concurrent.ConcurrentHashMap<String, String> ipCodeCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
-     * The short code staff see instead of an IP: the first 8 hex digits of MD5(secret + ip),
-     * the same as the SQL in {@link #getIpSharingUsers(int)}.
+     * The short code staff see instead of an IP: plvtuber_ip_code in SQL (first 8 hex digits of
+     * MD5(secret + IP group), an IPv6 /64 counting as one IP). Computed by Postgres so it always
+     * matches the codes in SQL lists, the scripts and IP bans.
      */
     public String ipCode(String ip) {
-        if (ipHashSecret == null) {
-            ipHashSecret = jdbi.withHandle(handle -> handle.createQuery("SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret'")
+        if (ip == null) return null;
+        String cached = ipCodeCache.get(ip);
+        if (cached != null) return cached;
+        String code;
+        try {
+            code = jdbi.withHandle(handle -> handle.createQuery("SELECT plvtuber_ip_code(CAST(:ip AS INET))")
+                    .bind("ip", ip)
                     .mapTo(String.class)
                     .one());
+        } catch (org.jdbi.v3.core.statement.UnableToExecuteStatementException e) {
+            return "????????";
         }
-        // Must equal left(md5(secret || host(ip)), 8) in scripts/check-alts.sh. MD5.compute salts with the
-        // current time, which made every report show a different code for the same IP.
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("MD5")
-                    .digest((ipHashSecret + ip).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder();
-            for (int i = 0; i < 4; i++) hex.append(String.format("%02x", digest[i]));
-            return hex.toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        if (ipCodeCache.size() > 20_000) ipCodeCache.clear();
+        ipCodeCache.put(ip, code);
+        return code;
     }
 
     /**
@@ -2449,11 +2467,12 @@ public class Database {
                 "  SELECT ip FROM ip_log WHERE \"user\" = :who" +
                 "  UNION SELECT signup_ip FROM users WHERE id = :who AND signup_ip IS NOT NULL" +
                 "  UNION SELECT last_ip FROM users WHERE id = :who AND last_ip IS NOT NULL)," +
+                " my_groups AS (SELECT DISTINCT plvtuber_ip_group(ip) AS g FROM my_ips)," +
                 " others AS (" +
-                "  SELECT \"user\" AS id, ip FROM ip_log WHERE ip IN (SELECT ip FROM my_ips)" +
-                "  UNION SELECT id, signup_ip FROM users WHERE signup_ip IN (SELECT ip FROM my_ips)" +
-                "  UNION SELECT id, last_ip FROM users WHERE last_ip IN (SELECT ip FROM my_ips))" +
-                " SELECT id, LEFT(MD5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || HOST(ip)), 8) AS ip_hash" +
+                "  SELECT \"user\" AS id, ip FROM ip_log WHERE plvtuber_ip_group(ip) IN (SELECT g FROM my_groups)" +
+                "  UNION SELECT id, signup_ip FROM users WHERE plvtuber_ip_group(signup_ip) IN (SELECT g FROM my_groups)" +
+                "  UNION SELECT id, last_ip FROM users WHERE plvtuber_ip_group(last_ip) IN (SELECT g FROM my_groups))" +
+                " SELECT DISTINCT id, plvtuber_ip_code(ip) AS ip_hash" +
                 " FROM others ORDER BY id")
                 .bind("who", who)
                 .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("id"), rs.getString("ip_hash")))
@@ -2577,9 +2596,8 @@ public class Database {
 
     // --- PLVTuber: IP bans ------------------------------------------------------------------
 
-    /** The keyed short code of an IP, as staff see it (see {@link #ipCode}), computed in SQL. */
-    private static final String IP_CODE_SQL =
-        "LEFT(MD5((SELECT value FROM plvtuber_settings WHERE key = 'ip_hash_secret') || HOST(%s)), 8)";
+    /** The keyed short code of an IP, as staff see it (see {@link #ipCode} and plvtuber_ip_code). */
+    private static final String IP_CODE_SQL = "plvtuber_ip_code(%s)";
 
     public static final class IpBan {
         public final int id;
