@@ -17,8 +17,10 @@ admin panel, Names page → Rules; each rule applies to names, chat or both.
 Checked word by word (`space.pxls.filter.WordFilter.checkChat`), plus letters typed one by
 one (`n i g g e r`) and slur word pairs (`kill yourself`). @mentions are skipped.
 
-- **Swearing** (`vulgar`, `other`): shown with the words starred out. The original stays in
-  `chat_messages.content`, the shown text in `filtered`.
+- **Ordinary swearing** (`vulgar`): allowed, as the chat rules say ("Zwykłe przekleństwa są
+  w porządku"). Still refused in names.
+- **Insults** (`other`, e.g. pedał, ciota in chat): shown with the words starred out. The
+  original stays in `chat_messages.content`, the shown text in `filtered`.
 - **Slur**: not shown to anyone. `ChatFilterEnforcer`:
   - stores the message already purged (`purge_reason` "Filtr czatu: <term>"), so staff can
     read it from the report but it never appears in chat or history;

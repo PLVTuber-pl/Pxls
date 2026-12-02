@@ -25,8 +25,9 @@ public final class WordFilter {
             return !"chat".equals(appliesTo);
         }
 
+        /** Ordinary swearing (`vulgar`) is allowed in chat; staff look-alikes only matter in names. */
         boolean forChat() {
-            return !"names".equals(appliesTo) && !"impersonation".equals(category);
+            return !"names".equals(appliesTo) && !"impersonation".equals(category) && !"vulgar".equals(category);
         }
     }
 

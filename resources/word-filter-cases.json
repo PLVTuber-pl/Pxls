@@ -113,76 +113,6 @@
       }
     },
     {
-      "text": "kurwa",
-      "verdict": {
-        "action": "mask",
-        "masked": "*****",
-        "terms": [
-          "kurw"
-        ]
-      }
-    },
-    {
-      "text": "kto mi kurwa psuje obrazek",
-      "verdict": {
-        "action": "mask",
-        "masked": "kto mi ***** psuje obrazek",
-        "terms": [
-          "kurw"
-        ]
-      }
-    },
-    {
-      "text": "o kurde, ale zajebiste!",
-      "verdict": {
-        "action": "mask",
-        "masked": "o kurde, ale *********!",
-        "terms": [
-          "jebi"
-        ]
-      }
-    },
-    {
-      "text": "co on tam wpierdala?",
-      "verdict": {
-        "action": "mask",
-        "masked": "co on tam *********?",
-        "terms": [
-          "pierdal"
-        ]
-      }
-    },
-    {
-      "text": "za chuja tego nie skończę",
-      "verdict": {
-        "action": "mask",
-        "masked": "za ***** tego nie skończę",
-        "terms": [
-          "chuj"
-        ]
-      }
-    },
-    {
-      "text": "ale się wkurwiłem 😡",
-      "verdict": {
-        "action": "mask",
-        "masked": "ale się ********* 😡",
-        "terms": [
-          "kurw"
-        ]
-      }
-    },
-    {
-      "text": "k u r w a",
-      "verdict": {
-        "action": "mask",
-        "masked": "* * * * *",
-        "terms": [
-          "kurw"
-        ]
-      }
-    },
-    {
       "text": "ty pedale",
       "verdict": {
         "action": "mask",
@@ -193,13 +123,63 @@
       }
     },
     {
-      "text": "what the fuck",
+      "text": "ciota jedna!",
       "verdict": {
         "action": "mask",
-        "masked": "what the ****",
+        "masked": "***** jedna!",
         "terms": [
-          "fuck"
+          "ciota"
         ]
+      }
+    },
+    {
+      "text": "kurwa, ty pedale",
+      "verdict": {
+        "action": "mask",
+        "masked": "kurwa, ty ******",
+        "terms": [
+          "pedale"
+        ]
+      }
+    },
+    {
+      "text": "p e d a l e",
+      "verdict": {
+        "action": "mask",
+        "masked": "* * * * * *",
+        "terms": [
+          "pedale"
+        ]
+      }
+    },
+    {
+      "text": "kurwa",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "kto mi kurwa psuje obrazek",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "o kurde, ale zajebiste!",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "za chuja tego nie skończę",
+      "verdict": {
+        "action": "allow"
+      }
+    },
+    {
+      "text": "what the fuck",
+      "verdict": {
+        "action": "allow"
       }
     },
     {
