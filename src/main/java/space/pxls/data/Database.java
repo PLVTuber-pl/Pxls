@@ -283,7 +283,12 @@ public class Database {
                 "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS resolution TEXT;" +
                 "CREATE INDEX IF NOT EXISTS _reports_closed ON reports (closed, time);" +
                 "CREATE INDEX IF NOT EXISTS _chat_reports_closed ON chat_reports (closed, time);" +
-                "CREATE INDEX IF NOT EXISTS _ip_log_ip ON ip_log (ip);")
+                "CREATE INDEX IF NOT EXISTS _ip_log_ip ON ip_log (ip);" +
+                // days on which two player accounts used the same IP (a < b), so a repeated
+                // match can be told apart from a one-off
+                "CREATE TABLE IF NOT EXISTS ip_pair_days (a INT NOT NULL, b INT NOT NULL, day DATE NOT NULL, PRIMARY KEY (a, b, day));" +
+                "CREATE INDEX IF NOT EXISTS _ip_pair_days_b ON ip_pair_days (b);" +
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS ip_days INT;")
                 .execute();
             // PLVTuber: staff see IPs only as short codes. The code mixes in a random secret kept
             // here, made once on first start, so it cannot be turned back into an IP by hashing
@@ -301,6 +306,16 @@ public class Database {
                 " FROM (SELECT id, SUBSTRING(message FROM 'AuthIP: ([0-9A-Fa-f:.]+)') AS ip FROM reports" +
                 "       WHERE who = 0 AND message LIKE '%AuthIP: %') m, plvtuber_settings s" +
                 " WHERE r.id = m.id AND m.ip IS NOT NULL AND s.key = 'ip_hash_secret'")
+                .execute();
+            // Days already reported by the old one-off check count as days together, so those
+            // pairs are not reported as new and their next shared day counts as a repeat.
+            handle.createUpdate(
+                "INSERT INTO ip_pair_days (a, b, day)" +
+                " SELECT LEAST(r.reported, CAST(m[1] AS INT)), GREATEST(r.reported, CAST(m[1] AS INT))," +
+                "        CAST((TO_TIMESTAMP(r.time) AT TIME ZONE 'Europe/Warsaw') AS DATE)" +
+                " FROM reports r, REGEXP_MATCHES(r.message, '\\(ID: (\\d+)\\)', 'g') AS m" +
+                " WHERE r.who = 0 AND r.reported IS NOT NULL AND r.time IS NOT NULL AND r.reported <> CAST(m[1] AS INT)" +
+                " ON CONFLICT DO NOTHING")
                 .execute();
         });
     }
@@ -2221,6 +2236,63 @@ public class Database {
 
     // --- PLVTuber: reports in the mod panel ---------------------------------------------
 
+    /**
+     * Records that two accounts used the same IP on a day (Polish date).
+     * @return How many different days the pair has been seen together, and whether this
+     *         call added a new day.
+     */
+    public IpPairDays recordIpPairDay(int one, int other, java.time.LocalDate day) {
+        int a = Math.min(one, other);
+        int b = Math.max(one, other);
+        return jdbi.withHandle(handle -> {
+            boolean added = handle.createUpdate("INSERT INTO ip_pair_days (a, b, day) VALUES (:a, :b, :day) ON CONFLICT DO NOTHING")
+                    .bind("a", a)
+                    .bind("b", b)
+                    .bind("day", day)
+                    .execute() > 0;
+            int days = handle.createQuery("SELECT COUNT(*) FROM ip_pair_days WHERE a = :a AND b = :b")
+                    .bind("a", a)
+                    .bind("b", b)
+                    .mapTo(Integer.class)
+                    .one();
+            return new IpPairDays(days, added);
+        });
+    }
+
+    public static class IpPairDays {
+        public final int days;
+        public final boolean newDay;
+
+        IpPairDays(int days, boolean newDay) {
+            this.days = days;
+            this.newDay = newDay;
+        }
+    }
+
+    /** For each account seen on the same IP as {@code who}: on how many days. */
+    public Map<Integer, Integer> getIpPairDays(int who) {
+        Map<Integer, Integer> result = new HashMap<>();
+        jdbi.useHandle(handle -> handle.createQuery(
+                "SELECT CASE WHEN a = :who THEN b ELSE a END AS other, COUNT(*) AS days" +
+                " FROM ip_pair_days WHERE a = :who OR b = :who GROUP BY 1")
+                .bind("who", who)
+                .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("other"), rs.getInt("days")))
+                .forEach(e -> result.put(e.getKey(), e.getValue())));
+        return result;
+    }
+
+    /** An automatic IP-match report, with the most days any listed pair has been seen together. */
+    public Integer insertIpMatchReport(int reported, String message, int ipDays) {
+        return jdbi.withHandle(handle -> handle.createUpdate("INSERT INTO reports (who, pixel_id, x, y, message, reported, time, ip_days)" +
+                " VALUES (0, 0, 0, 0, :message, :reported, (SELECT EXTRACT(EPOCH FROM NOW())), :days)")
+                .bind("message", message)
+                .bind("reported", reported)
+                .bind("days", ipDays)
+                .executeAndReturnGeneratedKeys("id")
+                .mapTo(Integer.TYPE)
+                .first());
+    }
+
     private volatile String ipHashSecret;
 
     /**
@@ -2248,11 +2320,11 @@ public class Database {
                 "         r.who AS reporter_id, r.reported AS reported_id, r.x, r.y, r.pixel_id," +
                 "         CAST(p.color AS INT) AS pixel_color, CAST(EXTRACT(EPOCH FROM p.time) AS BIGINT) AS pixel_time," +
                 "         p.most_recent AS pixel_current, r.message, CAST(NULL AS TEXT) AS chat_message," +
-                "         CAST(NULL AS BIGINT) AS chat_message_id, r.claimed_by, r.closed, r.closed_by, r.closed_at, r.resolution" +
+                "         CAST(NULL AS BIGINT) AS chat_message_id, r.claimed_by, r.closed, r.closed_by, r.closed_at, r.resolution, r.ip_days" +
                 "  FROM reports r LEFT JOIN pixels p ON r.pixel_id <> 0 AND p.id = r.pixel_id" +
                 "  UNION ALL" +
                 "  SELECT 'chat', c.id, c.time, c.initiator, c.target, NULL, NULL, NULL, NULL, NULL, NULL," +
-                "         c.report_message, m.content, c.cmid, c.claimed_by, c.closed, c.closed_by, c.closed_at, c.resolution" +
+                "         c.report_message, m.content, c.cmid, c.claimed_by, c.closed, c.closed_by, c.closed_at, c.resolution, NULL" +
                 "  FROM chat_reports c LEFT JOIN chat_messages m ON m.id = c.cmid" +
                 ") all_reports WHERE closed = :closed ORDER BY time DESC NULLS LAST, id DESC LIMIT :limit")
                 .bind("closed", closed)

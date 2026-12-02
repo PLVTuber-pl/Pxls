@@ -78,6 +78,7 @@ public class ReportsHandler {
         final Person closedBy;
         final Integer closedAt;
         final String resolution;
+        final Integer ipDays;
 
         ReportView(DBStaffReport r, Map<Integer, Person> people) {
             this.kind = r.kind;
@@ -99,6 +100,7 @@ public class ReportsHandler {
             this.closedBy = r.closedBy == null ? null : people.get(r.closedBy);
             this.closedAt = r.closedAt;
             this.resolution = r.resolution;
+            this.ipDays = r.ipDays;
         }
     }
 
@@ -122,8 +124,10 @@ public class ReportsHandler {
         final boolean banned;
         final boolean permaBanned;
         final List<String> sharedIps;
+        /** Different days this account and the checked one used the same IP (counted since 2 Dec 2026). */
+        final int daysTogether;
 
-        AltAccount(User user, boolean self, List<String> sharedIps) {
+        AltAccount(User user, boolean self, List<String> sharedIps, int daysTogether) {
             this.id = user.getId();
             this.name = user.getName();
             this.self = self;
@@ -133,6 +137,7 @@ public class ReportsHandler {
             this.banned = user.isBanned() || user.isShadowBanned();
             this.permaBanned = user.isPermaBanned() || user.isShadowBanned();
             this.sharedIps = sharedIps;
+            this.daysTogether = daysTogether;
         }
     }
 
@@ -175,13 +180,14 @@ public class ReportsHandler {
         // reports, UserAuthedTask): a staff account shows only itself, and staff accounts are
         // left out of a player's list. Team accounts share connections with their staff.
         boolean targetIsStaff = target.hasPermission("user.admin");
+        Map<Integer, Integer> days = App.getDatabase().getIpPairDays(target.getId());
         List<AltAccount> accounts = new ArrayList<>();
         App.getDatabase().getIpSharingUsers(target.getId()).forEach((id, ips) -> {
             User user = App.getUserManager().getByID(id);
             if (user == null) return;
             boolean self = id == target.getId();
             if (!self && (targetIsStaff || user.hasPermission("user.admin"))) return;
-            accounts.add(new AltAccount(user, self, ips));
+            accounts.add(new AltAccount(user, self, ips, self ? 0 : days.getOrDefault(id, 0)));
         });
         // the account itself first, then the others by signup time
         accounts.sort((a, b) -> a.self != b.self ? (a.self ? -1 : 1) : Long.compare(a.signupTime, b.signupTime));
