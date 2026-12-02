@@ -272,6 +272,19 @@ public class Database {
                 "CREATE INDEX IF NOT EXISTS _faction_ban_uuid ON faction_ban(uid);" +
                 "CREATE UNIQUE INDEX IF NOT EXISTS _faction_ban_uid_fid_pair ON faction_ban(uid, fid);")
                 .execute();
+            // PLVTuber: report handling in the mod panel records who closed a report, when,
+            // and a short note on what was done.
+            handle.createUpdate(
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS closed_by INT;" +
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS closed_at INT;" +
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution TEXT;" +
+                "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS closed_by INT;" +
+                "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS closed_at INT;" +
+                "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS resolution TEXT;" +
+                "CREATE INDEX IF NOT EXISTS _reports_closed ON reports (closed, time);" +
+                "CREATE INDEX IF NOT EXISTS _chat_reports_closed ON chat_reports (closed, time);" +
+                "CREATE INDEX IF NOT EXISTS _ip_log_ip ON ip_log (ip);")
+                .execute();
         });
     }
 
@@ -2187,5 +2200,114 @@ public class Database {
                 .bind("refreshCutoff", refreshCutoff)
                 .execute()
         );
+    }
+
+    // --- PLVTuber: reports in the mod panel ---------------------------------------------
+
+    /**
+     * Canvas, chat and server (IP match) reports in one list, newest first.
+     * @param closed Whether to list closed reports instead of open ones.
+     * @param limit The most rows to return.
+     */
+    public List<DBStaffReport> getStaffReports(boolean closed, int limit) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT * FROM (" +
+                "  SELECT CASE WHEN r.who = 0 THEN 'system' ELSE 'canvas' END AS kind, r.id, r.time," +
+                "         r.who AS reporter_id, r.reported AS reported_id, r.x, r.y, r.pixel_id," +
+                "         CAST(p.color AS INT) AS pixel_color, CAST(EXTRACT(EPOCH FROM p.time) AS BIGINT) AS pixel_time," +
+                "         p.most_recent AS pixel_current, r.message, CAST(NULL AS TEXT) AS chat_message," +
+                "         CAST(NULL AS BIGINT) AS chat_message_id, r.claimed_by, r.closed, r.closed_by, r.closed_at, r.resolution" +
+                "  FROM reports r LEFT JOIN pixels p ON r.pixel_id <> 0 AND p.id = r.pixel_id" +
+                "  UNION ALL" +
+                "  SELECT 'chat', c.id, c.time, c.initiator, c.target, NULL, NULL, NULL, NULL, NULL, NULL," +
+                "         c.report_message, m.content, c.cmid, c.claimed_by, c.closed, c.closed_by, c.closed_at, c.resolution" +
+                "  FROM chat_reports c LEFT JOIN chat_messages m ON m.id = c.cmid" +
+                ") all_reports WHERE closed = :closed ORDER BY time DESC NULLS LAST, id DESC LIMIT :limit")
+                .bind("closed", closed)
+                .bind("limit", limit)
+                .map(new DBStaffReport.Mapper())
+                .list());
+    }
+
+    /** Open canvas, chat and server reports together. */
+    public int countOpenReports() {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT (SELECT COUNT(*) FROM reports WHERE NOT closed) + (SELECT COUNT(*) FROM chat_reports WHERE NOT closed)")
+                .mapTo(Integer.class)
+                .one());
+    }
+
+    private static String reportTable(String kind) {
+        switch (kind) {
+            case "canvas":
+            case "system":
+                return "reports";
+            case "chat":
+                return "chat_reports";
+            default:
+                throw new IllegalArgumentException("Unknown report kind " + kind);
+        }
+    }
+
+    /**
+     * Claims a report for a staff member, or releases it (claimer 0).
+     * @return Whether the report exists.
+     */
+    public boolean setReportClaim(String kind, int id, int claimer) {
+        return jdbi.withHandle(handle -> handle.createUpdate("UPDATE " + reportTable(kind) + " SET claimed_by = :claimer WHERE id = :id")
+                .bind("claimer", claimer)
+                .bind("id", id)
+                .execute()) > 0;
+    }
+
+    /**
+     * Closes a report with a note on what was done. An unclaimed report becomes claimed by
+     * whoever closes it.
+     * @return Whether the report exists.
+     */
+    public boolean closeReport(String kind, int id, int closer, String resolution) {
+        return jdbi.withHandle(handle -> handle.createUpdate("UPDATE " + reportTable(kind) +
+                " SET closed = true, closed_by = :closer, closed_at = EXTRACT(EPOCH FROM NOW())," +
+                " resolution = :resolution, claimed_by = CASE WHEN claimed_by = 0 THEN :closer ELSE claimed_by END" +
+                " WHERE id = :id")
+                .bind("closer", closer)
+                .bind("resolution", resolution)
+                .bind("id", id)
+                .execute()) > 0;
+    }
+
+    /**
+     * Opens a closed report again. The earlier note stays, so the history of what was
+     * tried is not lost.
+     * @return Whether the report exists.
+     */
+    public boolean reopenReport(String kind, int id) {
+        return jdbi.withHandle(handle -> handle.createUpdate("UPDATE " + reportTable(kind) +
+                " SET closed = false, closed_by = NULL, closed_at = NULL WHERE id = :id")
+                .bind("id", id)
+                .execute()) > 0;
+    }
+
+    /**
+     * Every account that shares an IP with the given account (from the IP log and the
+     * signup/last IP), the account itself included. IPs come back only as short hashes.
+     * @return Account ID to the hashes of the IPs it shares.
+     */
+    public Map<Integer, List<String>> getIpSharingUsers(int who) {
+        Map<Integer, List<String>> result = new HashMap<>();
+        jdbi.useHandle(handle -> handle.createQuery(
+                "WITH my_ips AS (" +
+                "  SELECT ip FROM ip_log WHERE \"user\" = :who" +
+                "  UNION SELECT signup_ip FROM users WHERE id = :who AND signup_ip IS NOT NULL" +
+                "  UNION SELECT last_ip FROM users WHERE id = :who AND last_ip IS NOT NULL)," +
+                " others AS (" +
+                "  SELECT \"user\" AS id, ip FROM ip_log WHERE ip IN (SELECT ip FROM my_ips)" +
+                "  UNION SELECT id, signup_ip FROM users WHERE signup_ip IN (SELECT ip FROM my_ips)" +
+                "  UNION SELECT id, last_ip FROM users WHERE last_ip IN (SELECT ip FROM my_ips))" +
+                " SELECT id, LEFT(MD5(HOST(ip)), 8) AS ip_hash FROM others ORDER BY id")
+                .bind("who", who)
+                .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("id"), rs.getString("ip_hash")))
+                .forEach(e -> result.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>()).add(e.getValue())));
+        return result;
     }
 }

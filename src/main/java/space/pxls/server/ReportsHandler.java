@@ -1,0 +1,306 @@
+package space.pxls.server;
+
+import io.undertow.server.HttpServerExchange;
+import io.undertow.server.handlers.form.FormData;
+import io.undertow.server.handlers.form.FormDataParser;
+import io.undertow.util.Headers;
+import io.undertow.util.Methods;
+import io.undertow.util.StatusCodes;
+import space.pxls.App;
+import space.pxls.data.DBStaffReport;
+import space.pxls.palette.Color;
+import space.pxls.server.packets.socket.ServerReportUpdated;
+import space.pxls.user.User;
+import space.pxls.util.AuthReader;
+
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * PLVTuber: reports in the mod panel.
+ *
+ * Players could always report a pixel or a chat message, and Pxls files its own report when
+ * an account signs in from an IP another account used, but nothing let staff read them.
+ * These endpoints list every report and let a moderator claim, close (with a note on what
+ * was done) or reopen one. Changes go out to all staff, so open panels stay in step.
+ *
+ *   GET  /admin/reports?status=open|closed   (reports.view)
+ *   GET  /admin/reports/alts?username=…      (reports.view) accounts sharing an IP, IPs hashed
+ *   POST /admin/reports/claim   kind, id, release=1 to let go     (reports.manage)
+ *   POST /admin/reports/close   kind, id, resolution              (reports.manage)
+ *   POST /admin/reports/reopen  kind, id                          (reports.manage)
+ */
+public class ReportsHandler {
+    private static final int DEFAULT_LIMIT = 100;
+    private static final int MAX_LIMIT = 300;
+    private static final int MAX_RESOLUTION = 500;
+    private static final Set<String> KINDS = Set.of("canvas", "chat", "system");
+
+    // --- responses ----------------------------------------------------------------------
+
+    public static class Person {
+        final int id;
+        final String name;
+        final boolean banned;
+        final boolean permaBanned;
+
+        Person(User user) {
+            this.id = user.getId();
+            this.name = user.getName();
+            this.banned = user.isBanned() || user.isShadowBanned();
+            this.permaBanned = user.isPermaBanned() || user.isShadowBanned();
+        }
+    }
+
+    public static class ReportView {
+        final String kind;
+        final int id;
+        final Integer time;
+        final Person reporter;
+        final Person reported;
+        final Integer x;
+        final Integer y;
+        final Integer pixelId;
+        final String pixelColor;
+        final Long pixelTime;
+        final Boolean pixelCurrent;
+        final String message;
+        final String chatMessage;
+        final Long chatMessageId;
+        final Person claimedBy;
+        final boolean closed;
+        final Person closedBy;
+        final Integer closedAt;
+        final String resolution;
+
+        ReportView(DBStaffReport r, Map<Integer, Person> people) {
+            this.kind = r.kind;
+            this.id = r.id;
+            this.time = r.time;
+            this.reporter = people.get(r.reporterId);
+            this.reported = people.get(r.reportedId);
+            this.x = "canvas".equals(r.kind) ? r.x : null;
+            this.y = "canvas".equals(r.kind) ? r.y : null;
+            this.pixelId = "canvas".equals(r.kind) ? r.pixelId : null;
+            this.pixelColor = colorHex(r.pixelColor);
+            this.pixelTime = r.pixelTime;
+            this.pixelCurrent = r.pixelCurrent;
+            this.message = r.message;
+            this.chatMessage = r.chatMessage;
+            this.chatMessageId = r.chatMessageId;
+            this.claimedBy = people.get(r.claimedBy);
+            this.closed = r.closed;
+            this.closedBy = r.closedBy == null ? null : people.get(r.closedBy);
+            this.closedAt = r.closedAt;
+            this.resolution = r.resolution;
+        }
+    }
+
+    public static class ReportList {
+        final List<ReportView> reports;
+        final int openCount;
+
+        ReportList(List<ReportView> reports, int openCount) {
+            this.reports = reports;
+            this.openCount = openCount;
+        }
+    }
+
+    public static class AltAccount {
+        final int id;
+        final String name;
+        final boolean self;
+        final long signupTime;
+        final int pixels;
+        final int pixelsAllTime;
+        final boolean banned;
+        final boolean permaBanned;
+        final List<String> sharedIps;
+
+        AltAccount(User user, boolean self, List<String> sharedIps) {
+            this.id = user.getId();
+            this.name = user.getName();
+            this.self = self;
+            this.signupTime = user.getSignupTime() == null ? 0 : user.getSignupTime().getTime();
+            this.pixels = user.getPixelCount();
+            this.pixelsAllTime = user.getAllTimePixelCount();
+            this.banned = user.isBanned() || user.isShadowBanned();
+            this.permaBanned = user.isPermaBanned() || user.isShadowBanned();
+            this.sharedIps = sharedIps;
+        }
+    }
+
+    // --- handlers -------------------------------------------------------------------------
+
+    public void list(HttpServerExchange exchange) {
+        if (!exchange.getRequestMethod().equals(Methods.GET)) {
+            send(exchange, StatusCodes.METHOD_NOT_ALLOWED, "GET only");
+            return;
+        }
+        boolean closed = "closed".equals(query(exchange, "status"));
+        int limit = DEFAULT_LIMIT;
+        try {
+            String raw = query(exchange, "limit");
+            if (raw != null) limit = Math.max(1, Math.min(MAX_LIMIT, Integer.parseInt(raw)));
+        } catch (NumberFormatException ignored) {
+        }
+
+        List<DBStaffReport> rows = App.getDatabase().getStaffReports(closed, limit);
+        Map<Integer, Person> people = new HashMap<>();
+        for (DBStaffReport r : rows) {
+            remember(people, r.reporterId);
+            remember(people, r.reportedId);
+            remember(people, r.claimedBy);
+            if (r.closedBy != null) remember(people, r.closedBy);
+        }
+        List<ReportView> views = new ArrayList<>(rows.size());
+        for (DBStaffReport r : rows) views.add(new ReportView(r, people));
+        sendJson(exchange, new ReportList(views, App.getDatabase().countOpenReports()));
+    }
+
+    public void alts(HttpServerExchange exchange) {
+        String username = query(exchange, "username");
+        User target = username == null ? null : App.getUserManager().getByName(username);
+        if (target == null) {
+            send(exchange, StatusCodes.NOT_FOUND, "User not found");
+            return;
+        }
+        List<AltAccount> accounts = new ArrayList<>();
+        App.getDatabase().getIpSharingUsers(target.getId()).forEach((id, ips) -> {
+            User user = App.getUserManager().getByID(id);
+            if (user != null) accounts.add(new AltAccount(user, id == target.getId(), ips));
+        });
+        // the account itself first, then the others by signup time
+        accounts.sort((a, b) -> a.self != b.self ? (a.self ? -1 : 1) : Long.compare(a.signupTime, b.signupTime));
+        sendJson(exchange, accounts);
+    }
+
+    public void claim(HttpServerExchange exchange) {
+        Target t = target(exchange);
+        if (t == null) return;
+        boolean release = "1".equals(form(exchange, "release"));
+        if (!App.getDatabase().setReportClaim(t.kind, t.id, release ? 0 : t.staff.getId())) {
+            send(exchange, StatusCodes.NOT_FOUND, "Report not found");
+            return;
+        }
+        log(t, release ? "released" : "claimed", null);
+        updated(exchange, t);
+    }
+
+    public void close(HttpServerExchange exchange) {
+        Target t = target(exchange);
+        if (t == null) return;
+        String resolution = form(exchange, "resolution");
+        resolution = resolution == null ? "" : resolution.trim();
+        if (resolution.isEmpty()) {
+            send(exchange, StatusCodes.BAD_REQUEST, "A note on what was done is required");
+            return;
+        }
+        if (resolution.length() > MAX_RESOLUTION) resolution = resolution.substring(0, MAX_RESOLUTION);
+        if (!App.getDatabase().closeReport(t.kind, t.id, t.staff.getId(), resolution)) {
+            send(exchange, StatusCodes.NOT_FOUND, "Report not found");
+            return;
+        }
+        log(t, "closed", resolution);
+        updated(exchange, t);
+    }
+
+    public void reopen(HttpServerExchange exchange) {
+        Target t = target(exchange);
+        if (t == null) return;
+        if (!App.getDatabase().reopenReport(t.kind, t.id)) {
+            send(exchange, StatusCodes.NOT_FOUND, "Report not found");
+            return;
+        }
+        log(t, "reopened", null);
+        updated(exchange, t);
+    }
+
+    // --- helpers --------------------------------------------------------------------------
+
+    private static final class Target {
+        final String kind;
+        final int id;
+        final User staff;
+
+        Target(String kind, int id, User staff) {
+            this.kind = kind;
+            this.id = id;
+            this.staff = staff;
+        }
+    }
+
+    /** The report a POST acts on, or null after answering with an error. */
+    private Target target(HttpServerExchange exchange) {
+        if (!exchange.getRequestMethod().equals(Methods.POST)) {
+            send(exchange, StatusCodes.METHOD_NOT_ALLOWED, "POST only");
+            return null;
+        }
+        User staff = exchange.getAttachment(AuthReader.USER);
+        String kind = form(exchange, "kind");
+        String rawId = form(exchange, "id");
+        if (staff == null || kind == null || !KINDS.contains(kind) || rawId == null) {
+            send(exchange, StatusCodes.BAD_REQUEST, "kind and id are required");
+            return null;
+        }
+        try {
+            return new Target(kind, Integer.parseInt(rawId), staff);
+        } catch (NumberFormatException e) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Bad id");
+            return null;
+        }
+    }
+
+    private void updated(HttpServerExchange exchange, Target t) {
+        int openCount = App.getDatabase().countOpenReports();
+        App.getServer().broadcastToStaff(new ServerReportUpdated(t.kind, t.id, openCount));
+        sendJson(exchange, Map.of("openCount", openCount));
+    }
+
+    private static void log(Target t, String action, String note) {
+        String line = String.format("report %s #%d %s", t.kind, t.id, action) + (note == null ? "" : ": " + note);
+        App.getDatabase().insertAdminLog(t.staff.getId(), line);
+    }
+
+    private static void remember(Map<Integer, Person> people, int id) {
+        if (id <= 0 || people.containsKey(id)) return;
+        User user = App.getUserManager().getByID(id);
+        if (user != null) people.put(id, new Person(user));
+    }
+
+    private static String colorHex(Integer index) {
+        if (index == null) return null;
+        List<Color> colors = App.getPalette().getColors();
+        if (index < 0 || index >= colors.size()) return null;
+        String value = colors.get(index).getValue();
+        return value.startsWith("#") ? value : "#" + value;
+    }
+
+    private static String query(HttpServerExchange exchange, String name) {
+        Deque<String> values = exchange.getQueryParameters().get(name);
+        return values == null || values.isEmpty() ? null : values.getFirst();
+    }
+
+    private static String form(HttpServerExchange exchange, String name) {
+        FormData data = exchange.getAttachment(FormDataParser.FORM_DATA);
+        if (data == null) return null;
+        FormData.FormValue value = data.getFirst(name);
+        return value == null ? null : value.getValue();
+    }
+
+    private static void sendJson(HttpServerExchange exchange, Object body) {
+        exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/json");
+        exchange.setStatusCode(StatusCodes.OK);
+        exchange.getResponseSender().send(App.getGson().toJson(body));
+    }
+
+    private static void send(HttpServerExchange exchange, int status, String body) {
+        exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "text/plain; charset=utf-8");
+        exchange.setStatusCode(status);
+        exchange.getResponseSender().send(body);
+    }
+}

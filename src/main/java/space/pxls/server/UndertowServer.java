@@ -7,6 +7,7 @@ import io.undertow.server.HttpHandler;
 import io.undertow.server.handlers.AllowedMethodsHandler;
 import io.undertow.server.handlers.DisableCacheHandler;
 import io.undertow.server.handlers.form.EagerFormParsingHandler;
+import io.undertow.server.handlers.form.FormParserFactory;
 import io.undertow.server.handlers.resource.ClassPathResourceManager;
 import io.undertow.server.handlers.resource.FileResourceManager;
 import io.undertow.util.Headers;
@@ -46,6 +47,7 @@ public class UndertowServer {
     private int port;
     private PacketHandler socketHandler;
     private WebHandler webHandler;
+    private final ReportsHandler reportsHandler = new ReportsHandler();
     private ConcurrentHashMap<Integer, User> authedUsers = new ConcurrentHashMap<Integer, User>();
     private final Config authConfig;
 
@@ -92,6 +94,11 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/admin/shadowban", "user.shadowban", webHandler::shadowban)
                 .addPermGatedPrefixPath("/admin/chatban", "chat.ban", webHandler::chatban)
                 .addPermGatedPrefixPath("/admin/check", "board.check", webHandler::check)
+                .addPermGatedPrefixPath("/admin/reports/alts", "reports.view", reportsHandler::alts)
+                .addPermGatedPrefixPath("/admin/reports/claim", "reports.manage", reportsHandler::claim)
+                .addPermGatedPrefixPath("/admin/reports/close", "reports.manage", reportsHandler::close)
+                .addPermGatedPrefixPath("/admin/reports/reopen", "reports.manage", reportsHandler::reopen)
+                .addPermGatedPrefixPath("/admin/reports", "reports.view", reportsHandler::list)
                 .addPermGatedPrefixPath("/admin/delete", "chat.delete", webHandler::deleteChatMessage)
                 .addPermGatedPrefixPath("/admin/chatPurge", "chat.purge", webHandler::chatPurge)
                 .addPermGatedPrefixPath("/execNameChange", "user.namechange", webHandler::execNameChange)
@@ -120,7 +127,11 @@ public class UndertowServer {
 
         var handler = new SessionAttachmentHandler(
             SecurityHandler.build(
-                new IPReader(new AuthReader(new EagerFormParsingHandler().setNext(routingHandler))),
+                new IPReader(new AuthReader(
+                    // PLVTuber: a form without a charset is UTF-8 (Undertow assumes ISO-8859-1,
+                    // which garbled Polish ban reasons sent without one)
+                    new EagerFormParsingHandler(FormParserFactory.builder().withDefaultCharset("UTF-8").build())
+                        .setNext(routingHandler))),
                 authConfig,
                 "HeaderClient,OidcClient,IpClient,AnonymousClient",
                 "none"
