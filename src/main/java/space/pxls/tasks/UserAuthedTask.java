@@ -51,7 +51,7 @@ public class UserAuthedTask implements Runnable {
                 }
             }
             if (!matches.isEmpty()) {
-                StringBuilder toReport = new StringBuilder(String.format("User has %d IP matches (AuthIP: %s) in the database. Matched accounts:", matches.size(), authIP));
+                StringBuilder toReport = new StringBuilder(String.format("User has %d IP matches (IP: %s) in the database. Matched accounts:", matches.size(), App.getDatabase().ipCode(authIP)));
                 for (int i = 0; i < matches.size(); i++) {
                     User fetched = matches.get(i);
                     toReport.append(String.format(" %s (ID: %d)%s", fetched.getName(), fetched.getId(), (i == matches.size()-1) ? "" : ", "));

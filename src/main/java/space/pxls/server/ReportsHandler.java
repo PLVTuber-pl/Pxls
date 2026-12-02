@@ -171,10 +171,17 @@ public class ReportsHandler {
             send(exchange, StatusCodes.NOT_FOUND, "User not found");
             return;
         }
+        // Staff are never linked to other accounts, in either direction (as in the automatic
+        // reports, UserAuthedTask): a staff account shows only itself, and staff accounts are
+        // left out of a player's list. Team accounts share connections with their staff.
+        boolean targetIsStaff = target.hasPermission("user.admin");
         List<AltAccount> accounts = new ArrayList<>();
         App.getDatabase().getIpSharingUsers(target.getId()).forEach((id, ips) -> {
             User user = App.getUserManager().getByID(id);
-            if (user != null) accounts.add(new AltAccount(user, id == target.getId(), ips));
+            if (user == null) return;
+            boolean self = id == target.getId();
+            if (!self && (targetIsStaff || user.hasPermission("user.admin"))) return;
+            accounts.add(new AltAccount(user, self, ips));
         });
         // the account itself first, then the others by signup time
         accounts.sort((a, b) -> a.self != b.self ? (a.self ? -1 : 1) : Long.compare(a.signupTime, b.signupTime));

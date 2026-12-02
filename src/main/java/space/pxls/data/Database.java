@@ -294,6 +294,14 @@ public class Database {
                 " REPLACE(gen_random_uuid()::TEXT, '-', '') || REPLACE(gen_random_uuid()::TEXT, '-', ''))" +
                 " ON CONFLICT (key) DO NOTHING;")
                 .execute();
+            // Automatic IP-match reports used to store the raw IP ("AuthIP: 1.2.3.4"). Rewrite any
+            // left to the same short code staff see; new reports are written that way already.
+            handle.createUpdate(
+                "UPDATE reports r SET message = REPLACE(r.message, 'AuthIP: ' || m.ip, 'IP: ' || LEFT(MD5(s.value || m.ip), 8))" +
+                " FROM (SELECT id, SUBSTRING(message FROM 'AuthIP: ([0-9A-Fa-f:.]+)') AS ip FROM reports" +
+                "       WHERE who = 0 AND message LIKE '%AuthIP: %') m, plvtuber_settings s" +
+                " WHERE r.id = m.id AND m.ip IS NOT NULL AND s.key = 'ip_hash_secret'")
+                .execute();
         });
     }
 
