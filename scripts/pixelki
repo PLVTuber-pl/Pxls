@@ -50,6 +50,12 @@ Reports
   report claim|release|reopen <kind:id>   kind = canvas, chat or system, e.g. canvas:12
   report close <kind:id> <note…>
 
+IP bans  (by the short IP code staff see; the real IP is never shown)
+  ipbans [--all]                          active IP bans (--all: also lifted/expired)
+  ipban accounts <code>                   player accounts that used the code
+  ipban add <code> <1d|7d|30d|forever> <reason…>
+  ipban lift <ban id>                     accounts it caught stay banned: decide per account
+
 Roles  (administrators)
   roles <nick>                            show roles and all role ids
   roles <nick> set <id,id…|->             replace roles ("-" removes all)
@@ -92,7 +98,7 @@ function parseArgs(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--json' || a === '--closed' || a === '--announce') flags[a.slice(2)] = true;
+    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all') flags[a.slice(2)] = true;
     else if (a === '--rollback' || a === '--purge') flags[a.slice(2)] = argv[++i];
     else rest.push(a);
   }
@@ -217,6 +223,8 @@ const commands = {
     need(args, 1, 'alts <nick>');
     const list = await call('GET', '/admin/reports/alts', { query: { username: args[0] } });
     print(flags, list, d => {
+      const self = (Array.isArray(d) ? d : []).find(a => a.self);
+      if (self) console.log(`IP codes of ${self.name}: ${(self.sharedIps || []).join(', ') || '-'}`);
       const others = (Array.isArray(d) ? d : []).filter(a => !a.self);
       if (!others.length) return console.log('No other accounts on the same IPs (staff are never listed).');
       for (const a of others) {
@@ -331,6 +339,44 @@ const commands = {
       res = await call('POST', '/admin/reports/close', { form: { ...t, resolution: note.join(' ') } });
     } else fail(`Unknown report action "${action}" (claim, release, close, reopen).`);
     print(flags, res, d => console.log(`Report ${spec}: ${action} done. Open reports: ${d.openCount}.`));
+  },
+
+  async ipbans(args, flags) {
+    const data = await call('GET', '/admin/ipbans');
+    print(flags, data, d => {
+      const bans = (d.bans || []).filter(b => flags.all || b.active);
+      if (!bans.length) return console.log(flags.all ? 'No IP bans.' : 'No active IP bans.');
+      for (const b of bans) {
+        const until = b.liftedAt ? `lifted by ${b.liftedBy} ${formatTime(b.liftedAt)}`
+          : (b.expiresAt ? `${b.active ? 'until' : 'expired'} ${formatTime(b.expiresAt)}` : 'until lifted');
+        console.log(`#${b.id}  ${b.code}  ${until}  by ${b.createdBy} ${formatTime(b.createdAt)}`);
+        console.log(`      ${b.reason}`);
+        if (b.caught && b.caught.length) console.log(`      caught: ${b.caught.join(', ')}`);
+      }
+    });
+  },
+
+  async ipban(args, flags) {
+    need(args, 2, 'ipban accounts|add|lift …');
+    const [action, ...rest] = args;
+    if (action === 'accounts') {
+      const d = await call('GET', '/admin/ipbans/accounts', { query: { code: rest[0] } });
+      return print(flags, d, x => console.log(x.accounts.length
+        ? `${x.code}: ${x.accounts.join(', ')}`
+        : `${x.code}: no player accounts (staff are never listed).`));
+    }
+    if (action === 'add') {
+      need(rest, 3, 'ipban add <code> <1d|7d|30d|forever> <reason…>');
+      const days = { '1': 1, '1d': 1, '7': 7, '7d': 7, '30': 30, '30d': 30, '0': 0, forever: 0 }[rest[1].toLowerCase()];
+      if (days === undefined) fail('Length: 1d, 7d, 30d or forever (until lifted).');
+      const d = await call('POST', '/admin/ipbans/add', { form: { code: rest[0], days, reason: rest.slice(2).join(' ') } });
+      return print(flags, d, x => console.log(`IP ban #${x.id} on ${rest[0]} (${days ? days + ' d' : 'until lifted'}). Accounts on it: ${x.accounts.join(', ')}`));
+    }
+    if (action === 'lift') {
+      const d = await call('POST', '/admin/ipbans/lift', { form: { id: rest[0] } });
+      return print(flags, d, x => console.log(`IP ban #${x.lifted} lifted. Accounts it caught keep their own bans: check their reports.`));
+    }
+    fail(`Unknown ipban action "${action}" (accounts, add, lift).`);
   },
 
   async roles(args, flags) {
