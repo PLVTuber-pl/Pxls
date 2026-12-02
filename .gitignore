@@ -37,3 +37,4 @@ venv
 # server-side secrets
 .env
 .ship/
+.apitest/

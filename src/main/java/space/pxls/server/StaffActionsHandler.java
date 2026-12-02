@@ -1,0 +1,133 @@
+package space.pxls.server;
+
+import io.undertow.server.HttpServerExchange;
+import io.undertow.util.Methods;
+import io.undertow.util.StatusCodes;
+import io.undertow.websockets.core.WebSocketChannel;
+import space.pxls.App;
+import space.pxls.server.packets.socket.ServerAlert;
+import space.pxls.user.Role;
+import space.pxls.user.User;
+import space.pxls.util.AuthReader;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
+import static space.pxls.server.ApiTokensHandler.form;
+import static space.pxls.server.ApiTokensHandler.query;
+import static space.pxls.server.ApiTokensHandler.send;
+import static space.pxls.server.ApiTokensHandler.sendJson;
+
+/**
+ * PLVTuber: mod actions that had no HTTP endpoint (the alert was websocket-only, roles were
+ * console-only), so they work from the terminal tool too.
+ *
+ *   POST /admin/alert   username, message          (user.alert) same as the panel's alert
+ *   GET  /admin/roles   username                   (user.roles) the user's roles + all role ids
+ *   POST /admin/roles   username, roles            (user.roles) comma-separated ids, "-" = none
+ */
+public class StaffActionsHandler {
+    private static final int MAX_ALERT = 500;
+
+    public static final class RoleView {
+        final String id;
+        final String name;
+
+        RoleView(Role role) {
+            this.id = role.getID();
+            this.name = role.getName();
+        }
+    }
+
+    public void alert(HttpServerExchange exchange) {
+        User staff = exchange.getAttachment(AuthReader.USER);
+        String username = form(exchange, "username");
+        String message = form(exchange, "message");
+        if (staff == null || username == null || message == null || message.isBlank()) {
+            send(exchange, StatusCodes.BAD_REQUEST, "username and message are required");
+            return;
+        }
+        if (message.length() > MAX_ALERT) {
+            send(exchange, StatusCodes.BAD_REQUEST, "message is longer than " + MAX_ALERT + " characters");
+            return;
+        }
+        User target = App.getUserManager().getByName(username.trim());
+        if (target == null) {
+            send(exchange, StatusCodes.NOT_FOUND, "Cannot find user " + username);
+            return;
+        }
+        String escaped = escapeHtml4(message);
+        ServerAlert packet = new ServerAlert(staff.getName(), escaped);
+        App.getDatabase().insertAdminLog(staff.getId(), String.format("Sent an alert to %s (UID: %d) with the content: %s",
+            target.getName(), target.getId(), escaped));
+        int delivered = 0;
+        for (WebSocketChannel channel : target.getConnections()) {
+            App.getServer().send(channel, packet);
+            delivered++;
+        }
+        sendJson(exchange, Map.of("username", target.getName(), "delivered", delivered));
+    }
+
+    public void roles(HttpServerExchange exchange) {
+        User staff = exchange.getAttachment(AuthReader.USER);
+        boolean write = exchange.getRequestMethod().equals(Methods.POST);
+        if (!write && !exchange.getRequestMethod().equals(Methods.GET)) {
+            send(exchange, StatusCodes.METHOD_NOT_ALLOWED, "GET or POST");
+            return;
+        }
+        String username = write ? form(exchange, "username") : query(exchange, "username");
+        if (staff == null || username == null || username.isBlank()) {
+            send(exchange, StatusCodes.BAD_REQUEST, "username is required");
+            return;
+        }
+        User target = App.getUserManager().getByName(username.trim());
+        if (target == null) {
+            send(exchange, StatusCodes.NOT_FOUND, "Cannot find user " + username);
+            return;
+        }
+
+        if (write) {
+            if (target.getId() == staff.getId()) {
+                send(exchange, StatusCodes.FORBIDDEN, "You cannot change your own roles");
+                return;
+            }
+            String raw = form(exchange, "roles");
+            if (raw == null) {
+                send(exchange, StatusCodes.BAD_REQUEST, "roles is required (comma-separated ids, - for none)");
+                return;
+            }
+            List<String> ids = raw.trim().equals("-") ? List.of() : Arrays.stream(raw.split(","))
+                .map(String::trim).filter(s -> !s.isEmpty()).distinct().collect(Collectors.toList());
+            List<Role> roles = new ArrayList<>();
+            for (String id : ids) {
+                Role role = Role.fromID(id);
+                if (role == null) {
+                    send(exchange, StatusCodes.BAD_REQUEST, "Unknown role " + id);
+                    return;
+                }
+                if (role.isGuest() || role.isDefault()) {
+                    send(exchange, StatusCodes.BAD_REQUEST, "Guest/default roles cannot be assigned");
+                    return;
+                }
+                roles.add(role);
+            }
+            String before = target.getRoleIDsString();
+            target.setRoles(roles);
+            App.getDatabase().insertAdminLog(staff.getId(), String.format("Set %s's roles (UID: %d) from [%s] to [%s]",
+                target.getName(), target.getId(), before, target.getRoleIDsString()));
+        }
+
+        List<RoleView> current = target.getRoles().stream().map(RoleView::new).collect(Collectors.toList());
+        List<RoleView> available = Role.getAll().stream()
+            .filter(r -> !r.isGuest() && !r.isDefault())
+            .sorted(Comparator.comparing(Role::getID))
+            .map(RoleView::new)
+            .collect(Collectors.toList());
+        sendJson(exchange, Map.of("username", target.getName(), "roles", current, "available", available));
+    }
+}

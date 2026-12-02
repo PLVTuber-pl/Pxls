@@ -77,6 +77,11 @@ public class Role {
         canonicalRoles.put(role.id, role);
     }
 
+    /** PLVTuber: every role from roles.conf. */
+    public static List<Role> getAll() {
+        return new ArrayList<>(canonicalRoles.values());
+    }
+
     public static Role fromID(String id) {
         return canonicalRoles.get(id);
     }

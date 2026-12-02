@@ -1,0 +1,371 @@
+#!/usr/bin/env node
+// pixelki: Pixelki moderation from a terminal.
+//
+// Uses a personal API token (MOD panel → "Tokeny API"); the token acts as you, with your
+// roles, on staff endpoints only, and every change lands in the admin log under your name.
+//
+//   pixelki login                         paste a token, saved to ~/.config/pixelki/token (0600)
+//   pixelki logout                        forget the saved token (revoke it in the panel too)
+//   pixelki help
+//
+// Environment: PIXELKI_TOKEN (instead of the file), PIXELKI_URL (default https://pixelki.plvtuber.pl).
+// No dependencies: Node 18+.
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const readline = require('readline');
+
+const BASE = (process.env.PIXELKI_URL || 'https://pixelki.plvtuber.pl').replace(/\/+$/, '');
+const TOKEN_FILE = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'pixelki', 'token');
+
+const HELP = `pixelki: Pixelki moderation from a terminal (${BASE})
+
+Account
+  login                                   save a token (MOD panel → Tokeny API)
+  logout                                  forget the saved token
+  whoami                                  who the token acts as
+
+Players
+  check <nick>                            account details, bans, roles
+  alts <nick>                             accounts that shared an IP with <nick>
+  lookup <x> <y>                          who placed the pixel at x,y
+  alert <nick> <message…>                 pop-up message to the player
+
+Bans  (durations: 30m, 2h, 1d, 7d; --rollback <duration> undoes their recent pixels)
+  ban <nick> <duration> <reason…> [--rollback <dur>]
+  permaban <nick> <reason…> [--rollback <dur>]
+  unban <nick> <reason…>                  also restores pixels a ban rolled back
+
+Chat
+  chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]
+  unchatban <nick> <reason…>
+  purge <nick> <reason…>                  delete all of their chat messages
+  delete <message id> <reason…>           delete one chat message
+
+Reports
+  reports [--closed]                      list (open by default)
+  report claim|release|reopen <kind:id>   kind = canvas, chat or system, e.g. canvas:12
+  report close <kind:id> <note…>
+
+Roles  (administrators)
+  roles <nick>                            show roles and all role ids
+  roles <nick> set <id,id…|->             replace roles ("-" removes all)
+
+Add --json to print the raw answer.`;
+
+// ---- helpers ---------------------------------------------------------------------------
+
+class CliError extends Error {}
+
+function fail(message) {
+  throw new CliError(message);
+}
+
+function readToken() {
+  if (process.env.PIXELKI_TOKEN) return process.env.PIXELKI_TOKEN.trim();
+  try {
+    return fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+  } catch (e) {
+    fail('No token. Run: pixelki login');
+  }
+}
+
+function duration(text, name = 'duration') {
+  const m = /^(\d+)\s*(s|m|min|h|d|w)?$/i.exec(String(text || '').trim());
+  if (!m) fail(`Bad ${name} "${text}". Use e.g. 30m, 2h, 1d, 7d.`);
+  const unit = (m[2] || 's').toLowerCase();
+  const factor = { s: 1, m: 60, min: 60, h: 3600, d: 86400, w: 604800 }[unit];
+  return Number(m[1]) * factor;
+}
+
+function formatTime(value) {
+  if (!value) return '-';
+  const ms = value > 1e12 ? value : value * 1000;
+  return new Date(ms).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw' });
+}
+
+function parseArgs(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--json' || a === '--closed' || a === '--announce') flags[a.slice(2)] = true;
+    else if (a === '--rollback' || a === '--purge') flags[a.slice(2)] = argv[++i];
+    else rest.push(a);
+  }
+  return { flags, rest };
+}
+
+function need(args, count, usage) {
+  if (args.length < count) fail(`Usage: pixelki ${usage}`);
+}
+
+async function call(method, route, { query, form } = {}) {
+  const url = new URL(BASE + route);
+  if (query) Object.entries(query).forEach(([k, v]) => v !== undefined && url.searchParams.set(k, String(v)));
+  const headers = { 'X-Pixelki-Token': readToken(), 'User-Agent': 'pixelki-cli/1.0' };
+  let body;
+  if (form) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+    body = new URLSearchParams(Object.entries(form).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
+  }
+  let res;
+  try {
+    res = await fetch(url, { method, headers, body, redirect: 'manual' });
+  } catch (e) {
+    fail(`Cannot reach ${BASE}: ${e.cause ? e.cause.message : e.message}`);
+  }
+  const type = res.headers.get('content-type') || '';
+  const text = await res.text();
+  if (!res.ok) {
+    const plain = type.includes('html') ? '' : text.trim();
+    if (res.status === 401) fail(plain || 'Token refused (invalid, revoked or expired). Run: pixelki login');
+    if (res.status === 403) fail(plain || 'Not allowed: your roles do not include this action.');
+    fail(`${plain || 'Request failed'} (HTTP ${res.status})`);
+  }
+  if (type.includes('json')) {
+    try {
+      return JSON.parse(text);
+    } catch (e) { /* fall through */ }
+  }
+  return text;
+}
+
+function ask(question, { hidden = false } = {}) {
+  return new Promise(resolve => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    if (hidden) {
+      rl._writeToOutput = (s) => {
+        if (s.includes(question)) rl.output.write(s);
+      };
+    }
+    rl.question(question, answer => {
+      rl.close();
+      if (hidden) process.stdout.write('\n');
+      resolve(answer.trim());
+    });
+  });
+}
+
+function print(flags, data, human) {
+  if (flags.json) {
+    console.log(typeof data === 'string' ? (data.trim() || 'OK') : JSON.stringify(data, null, 2));
+    return;
+  }
+  human(data);
+}
+
+function target(spec) {
+  const m = /^(canvas|chat|system):(\d+)$/.exec(spec || '');
+  if (!m) fail(`Bad report "${spec}". Use kind:id, e.g. canvas:12 (see pixelki reports).`);
+  return { kind: m[1], id: m[2] };
+}
+
+// ---- commands ----------------------------------------------------------------------------
+
+const commands = {
+  async login() {
+    const token = await ask('Paste the API token: ', { hidden: true });
+    if (!token.startsWith('pixelki_')) fail('That does not look like a Pixelki token (it starts with pixelki_).');
+    process.env.PIXELKI_TOKEN = token;
+    const me = await call('GET', '/whoami');
+    if (!me || !(me.id > 0)) fail('The token was not accepted.');
+    fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(TOKEN_FILE, token + '\n', { mode: 0o600 });
+    fs.chmodSync(TOKEN_FILE, 0o600);
+    console.log(`Signed in as ${me.username}. Token saved to ${TOKEN_FILE}`);
+  },
+
+  async logout() {
+    try {
+      fs.unlinkSync(TOKEN_FILE);
+      console.log('Token forgotten. Revoke it in the MOD panel (Tokeny API) if it may have leaked.');
+    } catch (e) {
+      console.log('No saved token.');
+    }
+  },
+
+  async whoami(args, flags) {
+    const me = await call('GET', '/whoami');
+    print(flags, me, d => console.log(d.id > 0 ? `${d.username} (id ${d.id})` : 'Not signed in'));
+  },
+
+  async check(args, flags) {
+    need(args, 1, 'check <nick>');
+    const info = await call('POST', '/admin/check', { form: { username: args[0] } });
+    print(flags, info, d => {
+      const roles = (d.roles || []).map(r => r.name || r.id || r).join(', ') || '-';
+      const ban = d.banned
+        ? (d.banExpiry ? `banned until ${formatTime(d.banExpiry)}` : 'banned permanently')
+        : 'not banned';
+      const lines = [
+        d.username,
+        `  roles:        ${roles}`,
+        `  placing:      ${ban}${d.banned && d.banReason ? ` (${d.banReason})` : ''}`,
+        `  chat:         ${d.chatBanned ? (d.chatbanIsPerma ? 'chat banned permanently' : `chat banned until ${formatTime(d.chatbanExpiry)}`) : 'not chat banned'}${d.chatBanned && d.chatbanReason ? ` (${d.chatbanReason})` : ''}`,
+        `  pixels:       ${d.pixelCount ?? '-'} (all time ${d.pixelCountAllTime ?? '-'})`
+      ];
+      if (d.renameRequested) lines.push('  rename requested');
+      console.log(lines.join('\n'));
+    });
+  },
+
+  async alts(args, flags) {
+    need(args, 1, 'alts <nick>');
+    const list = await call('GET', '/admin/reports/alts', { query: { username: args[0] } });
+    print(flags, list, d => {
+      const others = (Array.isArray(d) ? d : []).filter(a => !a.self);
+      if (!others.length) return console.log('No other accounts on the same IPs (staff are never listed).');
+      for (const a of others) {
+        const flag = a.permaBanned ? ' [perma ban]' : (a.banned ? ' [banned]' : '');
+        console.log(`${a.name}${flag}  signed up ${formatTime(a.signupTime)}  pixels ${a.pixels}  days together ${a.daysTogether}  IP ${(a.sharedIps || []).join(', ')}`);
+      }
+    });
+  },
+
+  async lookup(args, flags) {
+    need(args, 2, 'lookup <x> <y>');
+    const info = await call('GET', '/lookup', { query: { x: args[0], y: args[1] } })
+      .catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `${args[0]},${args[1]} is outside the canvas.` : e.message); });
+    print(flags, info, d => {
+      if (!d) return console.log('Nobody has placed there.');
+      console.log(`${d.x},${d.y} by ${d.username || '?'} at ${formatTime(d.time)}${d.pixelCount !== undefined ? `, ${d.pixelCount} pixels` : ''}`);
+    });
+  },
+
+  async alert(args, flags) {
+    need(args, 2, 'alert <nick> <message…>');
+    const res = await call('POST', '/admin/alert', { form: { username: args[0], message: args.slice(1).join(' ') } });
+    print(flags, res, d => console.log(d.delivered
+      ? `Alert sent to ${d.username} (${d.delivered} open tab${d.delivered === 1 ? '' : 's'}).`
+      : `Logged, but ${d.username} has no canvas open right now, so nobody saw it.`));
+  },
+
+  async ban(args, flags) {
+    need(args, 3, 'ban <nick> <duration> <reason…> [--rollback <dur>]');
+    const res = await call('POST', '/admin/ban', {
+      form: { username: args[0], time: duration(args[1]), reason: args.slice(2).join(' '), rollback_time: flags.rollback ? duration(flags.rollback, 'rollback') : 0 }
+    }).catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `Cannot ban ${args[0]}: no such player, or they are staff.` : e.message); });
+    print(flags, res, () => console.log(`Banned ${args[0]} for ${args[1]}.`));
+  },
+
+  async permaban(args, flags) {
+    need(args, 2, 'permaban <nick> <reason…> [--rollback <dur>]');
+    const res = await call('POST', '/admin/permaban', {
+      form: { username: args[0], reason: args.slice(1).join(' '), rollback_time: flags.rollback ? duration(flags.rollback, 'rollback') : 0 }
+    }).catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `Cannot ban ${args[0]}: no such player, or they are staff.` : e.message); });
+    print(flags, res, () => console.log(`Banned ${args[0]} permanently.`));
+  },
+
+  async unban(args, flags) {
+    need(args, 2, 'unban <nick> <reason…>');
+    const res = await call('POST', '/admin/unban', { form: { username: args[0], reason: args.slice(1).join(' ') } })
+      .catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `Cannot unban ${args[0]}: no such player.` : e.message); });
+    print(flags, res, () => console.log(`Unbanned ${args[0]}.`));
+  },
+
+  async chatban(args, flags) {
+    need(args, 3, 'chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]');
+    const perma = args[1].toLowerCase() === 'perma';
+    const purge = flags.purge === undefined ? 0 : (flags.purge === 'all' ? -1 : parseInt(flags.purge, 10));
+    if (isNaN(purge)) fail('--purge takes a number or "all".');
+    const res = await call('POST', '/admin/chatban', {
+      form: { who: args[0], type: perma ? 'perma' : 'temp', banLength: perma ? 0 : duration(args[1]), reason: args.slice(2).join(' '), removalAmount: purge, announce: !!flags.announce }
+    });
+    print(flags, res, () => console.log(`Chat ban for ${args[0]}: ${perma ? 'permanent' : args[1]}.`));
+  },
+
+  async unchatban(args, flags) {
+    need(args, 2, 'unchatban <nick> <reason…>');
+    const res = await call('POST', '/admin/chatban', {
+      form: { who: args[0], type: 'unban', banLength: 0, reason: args.slice(1).join(' '), removalAmount: 0, announce: false }
+    });
+    print(flags, res, () => console.log(`Chat ban lifted for ${args[0]}.`));
+  },
+
+  async purge(args, flags) {
+    need(args, 2, 'purge <nick> <reason…>');
+    const res = await call('POST', '/admin/chatPurge', { form: { who: args[0], reason: args.slice(1).join(' ') } });
+    print(flags, res, () => console.log(`Chat messages of ${args[0]} deleted.`));
+  },
+
+  async delete(args, flags) {
+    need(args, 2, 'delete <message id> <reason…>');
+    const res = await call('POST', '/admin/delete', { form: { cmid: args[0], reason: args.slice(1).join(' ') } });
+    print(flags, res, () => console.log(`Message ${args[0]} deleted.`));
+  },
+
+  async reports(args, flags) {
+    const data = await call('GET', '/admin/reports', { query: { status: flags.closed ? 'closed' : 'open' } });
+    print(flags, data, d => {
+      const list = d.reports || [];
+      console.log(`${flags.closed ? 'Closed' : 'Open'} reports: ${list.length}${flags.closed ? '' : ` (open total ${d.openCount})`}`);
+      for (const r of list) {
+        const name = p => (p && p.name) || '?';
+        const parts = [`${r.kind}:${r.id}`, formatTime(r.time)];
+        if (r.reporter) parts.push(`from ${name(r.reporter)}`);
+        if (r.reported) parts.push(`about ${name(r.reported)}`);
+        if (r.x !== undefined && r.y !== undefined && r.kind === 'canvas') parts.push(`at ${r.x},${r.y}`);
+        if (r.claimedBy) parts.push(`claimed by ${name(r.claimedBy)}`);
+        console.log('  ' + parts.join('  '));
+        const text = r.chatMessage || r.message;
+        if (text) console.log('      ' + String(text).replace(/\s+/g, ' ').slice(0, 200));
+        if (r.resolution) console.log('      → ' + r.resolution);
+      }
+    });
+  },
+
+  async report(args, flags) {
+    need(args, 2, 'report claim|release|close|reopen <kind:id> [note…]');
+    const [action, spec, ...note] = args;
+    const t = target(spec);
+    let res;
+    if (action === 'claim') res = await call('POST', '/admin/reports/claim', { form: t });
+    else if (action === 'release') res = await call('POST', '/admin/reports/claim', { form: { ...t, release: 1 } });
+    else if (action === 'reopen') res = await call('POST', '/admin/reports/reopen', { form: t });
+    else if (action === 'close') {
+      if (!note.length) fail('Usage: pixelki report close <kind:id> <note…> (what was done)');
+      res = await call('POST', '/admin/reports/close', { form: { ...t, resolution: note.join(' ') } });
+    } else fail(`Unknown report action "${action}" (claim, release, close, reopen).`);
+    print(flags, res, d => console.log(`Report ${spec}: ${action} done. Open reports: ${d.openCount}.`));
+  },
+
+  async roles(args, flags) {
+    need(args, 1, 'roles <nick> [set <id,id…|->]');
+    let res;
+    if (args[1] === 'set') {
+      need(args, 3, 'roles <nick> set <id,id…|->');
+      res = await call('POST', '/admin/roles', { form: { username: args[0], roles: args[2] } });
+    } else {
+      res = await call('GET', '/admin/roles', { query: { username: args[0] } });
+    }
+    print(flags, res, d => {
+      console.log(`${d.username}: ${d.roles.map(r => `${r.id} (${r.name})`).join(', ') || 'no roles'}`);
+      if (args[1] !== 'set') console.log(`Role ids: ${d.available.map(r => r.id).join(', ')}`);
+    });
+  }
+};
+
+async function main() {
+  const [command, ...argv] = process.argv.slice(2);
+  if (!command || command === 'help' || command === '--help' || command === '-h') {
+    console.log(HELP);
+    return;
+  }
+  const run = commands[command];
+  if (!run) fail(`Unknown command "${command}". See: pixelki help`);
+  const { flags, rest } = parseArgs(argv);
+  await run(rest, flags);
+}
+
+main().catch(err => {
+  if (err instanceof CliError) {
+    console.error(`pixelki: ${err.message}`);
+    process.exit(1);
+  }
+  console.error(err);
+  process.exit(2);
+});

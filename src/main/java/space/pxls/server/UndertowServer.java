@@ -6,6 +6,7 @@ import io.undertow.Undertow;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.handlers.AllowedMethodsHandler;
 import io.undertow.server.handlers.DisableCacheHandler;
+import io.undertow.server.handlers.SameSiteCookieHandler;
 import io.undertow.server.handlers.form.EagerFormParsingHandler;
 import io.undertow.server.handlers.form.FormParserFactory;
 import io.undertow.server.handlers.resource.ClassPathResourceManager;
@@ -48,6 +49,8 @@ public class UndertowServer {
     private PacketHandler socketHandler;
     private WebHandler webHandler;
     private final ReportsHandler reportsHandler = new ReportsHandler();
+    private final ApiTokensHandler apiTokensHandler = new ApiTokensHandler();
+    private final StaffActionsHandler staffActions = new StaffActionsHandler();
     private ConcurrentHashMap<Integer, User> authedUsers = new ConcurrentHashMap<Integer, User>();
     private final Config authConfig;
 
@@ -99,6 +102,11 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/admin/reports/close", "reports.manage", reportsHandler::close)
                 .addPermGatedPrefixPath("/admin/reports/reopen", "reports.manage", reportsHandler::reopen)
                 .addPermGatedPrefixPath("/admin/reports", "reports.view", reportsHandler::list)
+                .addPermGatedPrefixPath("/admin/tokens/create", "apitokens.use", new AllowedMethodsHandler(apiTokensHandler::create, Methods.POST))
+                .addPermGatedPrefixPath("/admin/tokens/revoke", "apitokens.use", new AllowedMethodsHandler(apiTokensHandler::revoke, Methods.POST))
+                .addPermGatedPrefixPath("/admin/tokens", "apitokens.use", new AllowedMethodsHandler(apiTokensHandler::list, Methods.GET))
+                .addPermGatedPrefixPath("/admin/alert", "user.alert", new AllowedMethodsHandler(staffActions::alert, Methods.POST))
+                .addPermGatedPrefixPath("/admin/roles", "user.roles", staffActions::roles)
                 .addPermGatedPrefixPath("/admin/delete", "chat.delete", webHandler::deleteChatMessage)
                 .addPermGatedPrefixPath("/admin/chatPurge", "chat.purge", webHandler::chatPurge)
                 .addPermGatedPrefixPath("/execNameChange", "user.namechange", webHandler::execNameChange)
@@ -125,24 +133,35 @@ public class UndertowServer {
             .setFallbackHandler(pathHandler);
         //EncodingHandler encoder = new EncodingHandler(mainHandler, new ContentEncodingRepository().addEncodingHandler("gzip", new GzipEncodingProvider(), 50, Predicates.parse("max-content-size(1024)")));
 
-        var handler = new SessionAttachmentHandler(
-            SecurityHandler.build(
-                new IPReader(new AuthReader(
-                    // PLVTuber: a form without a charset is UTF-8 (Undertow assumes ISO-8859-1,
-                    // which garbled Polish ban reasons sent without one)
-                    new EagerFormParsingHandler(FormParserFactory.builder().withDefaultCharset("UTF-8").build())
-                        .setNext(routingHandler))),
-                authConfig,
-                "HeaderClient,OidcClient,IpClient,AnonymousClient",
-                "none"
-            ),
-            new DatabaseSessionManager(),
-            new SessionCookieConfig()
-                .setHttpOnly(true)
-                .setSecure(true)
-                // 8640000 = 100 days in seconds
-                .setMaxAge(8640000)
+        // PLVTuber: a form without a charset is UTF-8 (Undertow assumes ISO-8859-1,
+        // which garbled Polish ban reasons sent without one)
+        HttpHandler forms = new EagerFormParsingHandler(FormParserFactory.builder().withDefaultCharset("UTF-8").build())
+            .setNext(routingHandler);
+
+        // Browsers: session cookie + pac4j. SameSite=Lax on every cookie and an Origin check on
+        // writes keep other sites from acting with a signed-in moderator's cookie (CSRF).
+        HttpHandler browserChain = new SameSiteCookieHandler(
+            new OriginCheck(new SessionAttachmentHandler(
+                SecurityHandler.build(
+                    new IPReader(new AuthReader(forms)),
+                    authConfig,
+                    "HeaderClient,OidcClient,IpClient,AnonymousClient",
+                    "none"
+                ),
+                new DatabaseSessionManager(),
+                new SessionCookieConfig()
+                    .setHttpOnly(true)
+                    .setSecure(true)
+                    // 8640000 = 100 days in seconds
+                    .setMaxAge(8640000)
+            )),
+            "Lax"
         );
+
+        // PLVTuber: staff API tokens (X-Pixelki-Token): no session, staff paths only, see ApiTokenReader.
+        HttpHandler tokenChain = new IPReader(new ApiTokenReader(forms));
+
+        var handler = ApiTokenReader.dispatcher(tokenChain, browserChain);
 
         server = Undertow.builder()
                 .addHttpListener(port, "0.0.0.0")

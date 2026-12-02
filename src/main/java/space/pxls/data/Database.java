@@ -317,6 +317,21 @@ public class Database {
                 " WHERE r.who = 0 AND r.reported IS NOT NULL AND r.time IS NOT NULL AND r.reported <> CAST(m[1] AS INT)" +
                 " ON CONFLICT DO NOTHING")
                 .execute();
+            // PLVTuber: personal API tokens for staff (mod actions from a terminal). Only a
+            // SHA-256 of the token is kept; the token itself is shown once when it is made.
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS api_tokens (" +
+                "id SERIAL PRIMARY KEY," +
+                "uid INT NOT NULL REFERENCES users(id) ON DELETE CASCADE," +
+                "name TEXT NOT NULL," +
+                "token_hash CHAR(64) NOT NULL UNIQUE," +
+                "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()," +
+                "expires_at TIMESTAMPTZ," +
+                "last_used_at TIMESTAMPTZ," +
+                "last_used_ip TEXT," +
+                "revoked_at TIMESTAMPTZ);" +
+                "CREATE INDEX IF NOT EXISTS _api_tokens_uid ON api_tokens (uid);")
+                .execute();
         });
     }
 
@@ -2305,7 +2320,17 @@ public class Database {
                     .mapTo(String.class)
                     .one());
         }
-        return space.pxls.util.MD5.compute(ipHashSecret + ip).substring(0, 8);
+        // Must equal left(md5(secret || host(ip)), 8) in scripts/check-alts.sh. MD5.compute salts with the
+        // current time, which made every report show a different code for the same IP.
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("MD5")
+                    .digest((ipHashSecret + ip).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < 4; i++) hex.append(String.format("%02x", digest[i]));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**
@@ -2414,5 +2439,119 @@ public class Database {
                 .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("id"), rs.getString("ip_hash")))
                 .forEach(e -> result.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>()).add(e.getValue())));
         return result;
+    }
+
+    // --- PLVTuber: staff API tokens ---------------------------------------------------------
+
+    /** A row of api_tokens, without the hash. Times are Unix seconds (0 = none). */
+    public static final class ApiToken {
+        public final int id;
+        public final int uid;
+        public final String owner;
+        public final String name;
+        public final long createdAt;
+        public final long expiresAt;
+        public final long lastUsedAt;
+        public final String lastUsedIp;
+        public final long revokedAt;
+
+        ApiToken(ResultSet rs) throws java.sql.SQLException {
+            this.id = rs.getInt("id");
+            this.uid = rs.getInt("uid");
+            this.owner = rs.getString("owner");
+            this.name = rs.getString("name");
+            this.createdAt = rs.getLong("created_s");
+            this.expiresAt = rs.getLong("expires_s");
+            this.lastUsedAt = rs.getLong("last_used_s");
+            this.lastUsedIp = rs.getString("last_used_ip");
+            this.revokedAt = rs.getLong("revoked_s");
+        }
+    }
+
+    private static final String API_TOKEN_COLUMNS =
+        "t.id, t.uid, u.username AS owner, t.name, t.last_used_ip," +
+        " COALESCE(EXTRACT(EPOCH FROM t.created_at), 0)::BIGINT AS created_s," +
+        " COALESCE(EXTRACT(EPOCH FROM t.expires_at), 0)::BIGINT AS expires_s," +
+        " COALESCE(EXTRACT(EPOCH FROM t.last_used_at), 0)::BIGINT AS last_used_s," +
+        " COALESCE(EXTRACT(EPOCH FROM t.revoked_at), 0)::BIGINT AS revoked_s" +
+        " FROM api_tokens t JOIN users u ON u.id = t.uid";
+
+    /**
+     * @param days days until it stops working, 0 = never
+     * @return the new token's id
+     */
+    public int createApiToken(int uid, String name, String tokenHash, int days) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "INSERT INTO api_tokens (uid, name, token_hash, expires_at)" +
+                " VALUES (:uid, :name, :hash, CASE WHEN :days > 0 THEN NOW() + :days * INTERVAL '1 day' ELSE NULL END)" +
+                " RETURNING id")
+            .bind("uid", uid)
+            .bind("name", name)
+            .bind("hash", tokenHash)
+            .bind("days", days)
+            .mapTo(Integer.class)
+            .one());
+    }
+
+    /** The token with this hash if it still works (not revoked, not expired). */
+    public Optional<ApiToken> findActiveApiToken(String tokenHash) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT " + API_TOKEN_COLUMNS +
+                " WHERE t.token_hash = :hash AND t.revoked_at IS NULL" +
+                " AND (t.expires_at IS NULL OR t.expires_at > NOW())")
+            .bind("hash", tokenHash)
+            .map((rs, ctx) -> new ApiToken(rs))
+            .findOne());
+    }
+
+    /** Records a use; ipCode is the short keyed code staff see, never the raw IP. */
+    public void touchApiToken(int id, String ipCode) {
+        jdbi.useHandle(handle -> handle.createUpdate("UPDATE api_tokens SET last_used_at = NOW(), last_used_ip = :ip WHERE id = :id")
+            .bind("id", id)
+            .bind("ip", ipCode)
+            .execute());
+    }
+
+    /** Tokens of one user (uid > 0) or of everyone (uid <= 0), newest first. */
+    public List<ApiToken> listApiTokens(int uid, boolean includeInactive) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT " + API_TOKEN_COLUMNS +
+                " WHERE (:uid <= 0 OR t.uid = :uid)" +
+                (includeInactive ? "" : " AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > NOW())") +
+                " ORDER BY t.created_at DESC LIMIT 200")
+            .bind("uid", uid)
+            .map((rs, ctx) -> new ApiToken(rs))
+            .list());
+    }
+
+    public int countActiveApiTokens(int uid) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT COUNT(*) FROM api_tokens WHERE uid = :uid AND revoked_at IS NULL" +
+                " AND (expires_at IS NULL OR expires_at > NOW())")
+            .bind("uid", uid)
+            .mapTo(Integer.class)
+            .one());
+    }
+
+    public Optional<ApiToken> getApiToken(int id) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT " + API_TOKEN_COLUMNS + " WHERE t.id = :id")
+            .bind("id", id)
+            .map((rs, ctx) -> new ApiToken(rs))
+            .findOne());
+    }
+
+    /** @return true when the token was active and is now revoked */
+    public boolean revokeApiToken(int id) {
+        return jdbi.withHandle(handle -> handle.createUpdate("UPDATE api_tokens SET revoked_at = NOW() WHERE id = :id AND revoked_at IS NULL")
+            .bind("id", id)
+            .execute()) > 0;
+    }
+
+    /** Admin log line for a request made with an API token (channel pxlsApi, acting user kept). */
+    public void insertApiAdminLog(int who, String message) {
+        jdbi.useHandle(handle -> handle.createUpdate("INSERT INTO admin_log (channel, level, message, time, userid) VALUES ('pxlsApi', 200, :message, (SELECT EXTRACT(EPOCH FROM NOW())), :who)")
+            .bind("who", who)
+            .bind("message", message)
+            .execute());
     }
 }
