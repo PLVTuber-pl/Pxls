@@ -408,6 +408,10 @@ public class Database {
                 "CREATE INDEX IF NOT EXISTS _public_templates_status ON public_templates (status);" +
                 "CREATE INDEX IF NOT EXISTS _public_templates_uid ON public_templates (uid);")
                 .execute();
+            // PLVTuber: the sharer's template style (built-in style name or a custom style's
+            // address), so a link shows the template the way they see it.
+            handle.createUpdate("ALTER TABLE public_templates ADD COLUMN IF NOT EXISTS style TEXT;")
+                .execute();
         });
     }
 
@@ -2828,6 +2832,7 @@ public class Database {
         public final int y;
         public final int width;
         public final String convertMode;
+        public final String style;
         public final String status;
         public final String reason;
         public final String reviewedBy;
@@ -2847,6 +2852,7 @@ public class Database {
             this.y = rs.getInt("y");
             this.width = rs.getInt("width");
             this.convertMode = rs.getString("convert_mode");
+            this.style = rs.getString("style");
             this.status = rs.getString("status");
             this.reason = rs.getString("reason");
             this.reviewedBy = rs.getString("reviewed_by_name");
@@ -2858,7 +2864,7 @@ public class Database {
 
     private static final String PUBLIC_TEMPLATE_COLUMNS =
         "t.id, t.code, t.uid, u.username AS author," +
-        " t.title, t.image_w, t.image_h, t.x, t.y, t.width, t.convert_mode, t.status, t.reason," +
+        " t.title, t.image_w, t.image_h, t.x, t.y, t.width, t.convert_mode, t.style, t.status, t.reason," +
         " ru.username AS reviewed_by_name," +
         " COALESCE(EXTRACT(EPOCH FROM t.reviewed_at), 0)::BIGINT AS reviewed_s," +
         " COALESCE(EXTRACT(EPOCH FROM t.created_at), 0)::BIGINT AS created_s," +
@@ -2926,10 +2932,11 @@ public class Database {
 
     /** @return the new template's id (its link works at once) */
     public int createPublicTemplate(String code, int uid, String title, byte[] png, int imageW, int imageH,
-                                    int x, int y, int width, String convertMode) {
+                                    int x, int y, int width, String convertMode, String style) {
         return jdbi.withHandle(handle -> handle.createQuery(
-                "INSERT INTO public_templates (code, uid, title, image, image_w, image_h, x, y, width, convert_mode)" +
-                " VALUES (:code, :uid, :title, :image, :iw, :ih, :x, :y, :width, :convert) RETURNING id")
+                "INSERT INTO public_templates (code, uid, title, image, image_w, image_h, x, y, width, convert_mode, style)" +
+                " VALUES (:code, :uid, :title, :image, :iw, :ih, :x, :y, :width, :convert, :style) RETURNING id")
+            .bind("style", style)
             .bind("code", code)
             .bind("uid", uid)
             .bind("title", title)
@@ -2945,9 +2952,10 @@ public class Database {
     }
 
     /** Position and size only (the author moved their template); the image and title stay. */
-    public boolean movePublicTemplate(int id, int x, int y, int width) {
+    public boolean movePublicTemplate(int id, int x, int y, int width, String style) {
         return jdbi.withHandle(handle -> handle.createUpdate(
-                "UPDATE public_templates SET x = :x, y = :y, width = :width, updated_at = NOW() WHERE id = :id")
+                "UPDATE public_templates SET x = :x, y = :y, width = :width, style = :style, updated_at = NOW() WHERE id = :id")
+            .bind("style", style)
             .bind("id", id)
             .bind("x", x)
             .bind("y", y)

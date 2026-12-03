@@ -47,8 +47,8 @@ import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
  *   GET  /templates/{code}              one template (what a link opens)          (board.info)
  *   GET  /templates/{code}/image        its PNG                                   (board.info)
  *   POST /templates                     share: JSON title, image (PNG data URL),
- *                                       x, y, width, convertMode                  (templates.share)
- *   POST /templates/{code}/move         author: JSON x, y, width                  (templates.share)
+ *                                       x, y, width, convertMode, style           (templates.share)
+ *   POST /templates/{code}/move         author: JSON x, y, width, style           (templates.share)
  *   POST /templates/{code}/delete       author: remove the link                   (templates.share)
  *
  *   GET  /admin/templates?status=active|hidden                                    (templates.moderate)
@@ -87,6 +87,7 @@ public class TemplatesHandler {
         final int imageWidth;
         final int imageHeight;
         final String convertMode;
+        final String style;
         final String image;
         final String status;
         final String reason;
@@ -105,6 +106,7 @@ public class TemplatesHandler {
             this.imageWidth = t.imageWidth;
             this.imageHeight = t.imageHeight;
             this.convertMode = t.convertMode;
+            this.style = t.style;
             // The image never changes for an id (a new image is a new link).
             this.image = "/templates/" + t.code + "/image";
             this.status = t.status;
@@ -225,7 +227,7 @@ public class TemplatesHandler {
         }
 
         int id = App.getDatabase().createPublicTemplate(newCode(), user.getId(), title, image.png,
-            image.width, image.height, place.x, place.y, place.width, convertMode);
+            image.width, image.height, place.x, place.y, place.width, convertMode, style(body));
         sendJson(exchange, StatusCodes.OK, new TemplateView(App.getDatabase().getPublicTemplate(id).orElseThrow(), true));
     }
 
@@ -247,7 +249,7 @@ public class TemplatesHandler {
             send(exchange, StatusCodes.BAD_REQUEST, "Szablon musi leżeć choć częściowo na płótnie.");
             return;
         }
-        App.getDatabase().movePublicTemplate(t.id, place.x, place.y, place.width);
+        App.getDatabase().movePublicTemplate(t.id, place.x, place.y, place.width, body.has("style") ? style(body) : t.style);
         sendJson(exchange, StatusCodes.OK, new TemplateView(App.getDatabase().getPublicTemplate(t.id).orElseThrow(), true));
     }
 
@@ -336,6 +338,20 @@ public class TemplatesHandler {
     }
 
     // --- validation ---------------------------------------------------------------------------
+
+    private static final Set<String> STYLE_NAMES = Set.of("source", "one", "one-keep", "dotted-small", "dotted-big", "symbols", "numbers");
+
+    /**
+     * The template style from the body: a built-in style name (pxls-web data-style-key) or a
+     * custom style's address; null for none or anything else.
+     */
+    private static String style(JsonObject body) {
+        String style = string(body, "style");
+        if (style == null || style.isBlank() || "source".equals(style)) return null;
+        if (STYLE_NAMES.contains(style)) return style;
+        if (style.length() <= 500 && style.matches("(?i)^https?://\\S+$")) return style;
+        return null;
+    }
 
     private record Placement(int x, int y, int width) {}
 
