@@ -131,6 +131,13 @@ public class OpenIDConfig implements ConfigFactory {
 
             clients.add(anonymousClient);
 
+            // PLVTuber: initialise every client now. pac4j does it lazily on first use, and the
+            // burst of reconnects after a restart hit AnonymousClient half-initialised
+            // (NullPointerException on its authenticator, failed /info requests for ~20 s).
+            for (Client c : clients) {
+                if (c instanceof InitializableObject) ((InitializableObject) c).init();
+            }
+
             final Config config = new Config(new Clients(
                 callbackUri.toString(),
                 clients.toArray(new Client[clients.size()])
