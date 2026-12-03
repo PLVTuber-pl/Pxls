@@ -35,6 +35,9 @@ public class RenewingOidcClient extends OidcClient {
 
     public RenewingOidcClient(OidcConfiguration configuration) {
         super(configuration);
+        // pac4j names a client after its class. The login callback (/auth?client_name=OidcClient)
+        // and every stored session (SessionData.PROFILE_TYPE) find this client by "OidcClient".
+        setName(SessionData.PROFILE_TYPE);
     }
 
     @Override
@@ -92,6 +95,8 @@ public class RenewingOidcClient extends OidcClient {
         failed += check("broken connection keeps the session", isLoginRejected(dropped), false);
         failed += check("invalid_request keeps the session", isLoginRejected(badRequest), false);
         failed += check("other failure keeps the session", isLoginRejected(nothing), false);
+        String name = new RenewingOidcClient(new OidcConfiguration()).getName();
+        failed += check("client keeps the name OidcClient (got " + name + ")", "OidcClient".equals(name), true);
         System.out.println(failed == 0 ? "Login renewal self-test passed" : failed + " login renewal self-test case(s) failed");
         if (failed > 0) System.exit(1);
     }
