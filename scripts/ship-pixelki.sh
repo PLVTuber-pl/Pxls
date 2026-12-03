@@ -82,6 +82,12 @@ if $DO_BACKEND; then
         exit 1
     fi
     echo "  word filter self-test passed"
+    if ! selftest=$(docker run --rm --entrypoint java pxls-pxls-backend:latest -cp /app/pxls.jar space.pxls.user.LockstepDetector 2>&1); then
+        echo "$selftest" | tail -20
+        echo "  same-IP timing self-test failed (space.pxls.user.LockstepDetector)"
+        exit 1
+    fi
+    echo "  same-IP timing self-test passed"
 fi
 $DO_WEB && (cd "$WEB" && docker build -q -t pxls-web-frontend:latest . >/dev/null && echo "  pxls-web-frontend built")
 
