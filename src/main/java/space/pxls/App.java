@@ -101,6 +101,7 @@ public class App {
         eventWindow = new space.pxls.event.EventWindow();
         eventWindow.start();
         space.pxls.filter.WordRules.get().start();
+        space.pxls.user.LockstepDetector.start();
 
         loadRoles();
 

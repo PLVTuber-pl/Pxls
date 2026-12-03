@@ -288,7 +288,10 @@ public class Database {
                 // match can be told apart from a one-off
                 "CREATE TABLE IF NOT EXISTS ip_pair_days (a INT NOT NULL, b INT NOT NULL, day DATE NOT NULL, PRIMARY KEY (a, b, day));" +
                 "CREATE INDEX IF NOT EXISTS _ip_pair_days_b ON ip_pair_days (b);" +
-                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS ip_days INT;")
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS ip_days INT;" +
+                // timing verdicts added to same-IP reports (space.pxls.user.LockstepDetector),
+                // so each verdict is added once per pair per day
+                "CREATE TABLE IF NOT EXISTS lockstep_pair_days (a INT NOT NULL, b INT NOT NULL, day DATE NOT NULL, verdict TEXT NOT NULL, PRIMARY KEY (a, b, day, verdict));")
                 .execute();
             // PLVTuber: every chat message the word filter stopped (space.pxls.filter). Slur hits
             // within the strike window decide how long the automatic chat ban is.
@@ -2414,6 +2417,77 @@ public class Database {
             this.days = days;
             this.newDay = newDay;
         }
+    }
+
+    /**
+     * Pixels placed by players in the last {@code seconds}, per account, in time order. Mod,
+     * rollback and undo actions are left out.
+     */
+    public Map<Integer, List<space.pxls.user.LockstepDetector.Px>> getRecentPlayerPixels(long seconds) {
+        Map<Integer, List<space.pxls.user.LockstepDetector.Px>> result = new HashMap<>();
+        jdbi.useHandle(handle -> handle.createQuery(
+                "SELECT who, (EXTRACT(EPOCH FROM time) * 1000)::BIGINT AS ms, x, y FROM pixels" +
+                " WHERE time > NOW() - make_interval(secs => :secs) AND who IS NOT NULL" +
+                " AND NOT mod_action AND NOT rollback_action AND NOT undo_action ORDER BY time")
+                .bind("secs", (double) seconds)
+                .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("who"),
+                        new space.pxls.user.LockstepDetector.Px(rs.getLong("ms"), rs.getInt("x"), rs.getInt("y"))))
+                .forEach(e -> result.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>()).add(e.getValue())));
+        return result;
+    }
+
+    /** Records a timing verdict for a pair today. @return false if it was already recorded. */
+    public boolean recordLockstepPairDay(int one, int other, java.time.LocalDate day, String verdict) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "INSERT INTO lockstep_pair_days (a, b, day, verdict) VALUES (:a, :b, :day, :verdict) ON CONFLICT DO NOTHING")
+                .bind("a", Math.min(one, other))
+                .bind("b", Math.max(one, other))
+                .bind("day", day)
+                .bind("verdict", verdict)
+                .execute() > 0);
+    }
+
+    /** Every pair of accounts ever seen on the same IP, as {a, b} with a < b. */
+    public List<int[]> getIpPairs() {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT DISTINCT a, b FROM ip_pair_days")
+                .map((rs, ctx) -> new int[]{rs.getInt("a"), rs.getInt("b")})
+                .list());
+    }
+
+    /**
+     * Adds a note to the newest open IP-match report that links the two accounts (filed on
+     * either one, listing the other).
+     * @return the report's id, or null when there is no such open report
+     */
+    public Integer appendToOpenIpMatchReport(int one, int other, String note) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "UPDATE reports SET message = message || ' ' || :note WHERE id = (" +
+                " SELECT id FROM reports WHERE NOT closed AND ip_days IS NOT NULL" +
+                " AND ((reported = :one AND message LIKE '%(ID ' || :other || ',%')" +
+                "   OR (reported = :other AND message LIKE '%(ID ' || :one || ',%'))" +
+                " ORDER BY time DESC LIMIT 1) RETURNING id")
+                .bind("note", note)
+                .bind("one", one)
+                .bind("other", other)
+                .mapTo(Integer.class)
+                .findFirst()
+                .orElse(null));
+    }
+
+    /** Short codes of the IPs (an IPv6 /64 as one) both accounts have used. */
+    public List<String> getSharedIpCodes(int one, int other) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "WITH a AS (SELECT ip FROM ip_log WHERE \"user\" = :one" +
+                "           UNION SELECT signup_ip FROM users WHERE id = :one AND signup_ip IS NOT NULL" +
+                "           UNION SELECT last_ip FROM users WHERE id = :one AND last_ip IS NOT NULL)," +
+                " b AS (SELECT ip FROM ip_log WHERE \"user\" = :other" +
+                "           UNION SELECT signup_ip FROM users WHERE id = :other AND signup_ip IS NOT NULL" +
+                "           UNION SELECT last_ip FROM users WHERE id = :other AND last_ip IS NOT NULL)" +
+                " SELECT DISTINCT plvtuber_ip_code(a.ip) FROM a JOIN b ON plvtuber_ip_group(a.ip) = plvtuber_ip_group(b.ip)")
+                .bind("one", one)
+                .bind("other", other)
+                .mapTo(String.class)
+                .list());
     }
 
     /** For each account seen on the same IP as {@code who}: on how many days. */
