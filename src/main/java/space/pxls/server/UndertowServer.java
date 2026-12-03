@@ -52,6 +52,7 @@ public class UndertowServer {
     private final ApiTokensHandler apiTokensHandler = new ApiTokensHandler();
     private final StaffActionsHandler staffActions = new StaffActionsHandler();
     private final IpBansHandler ipBansHandler = new IpBansHandler();
+    private final TemplatesHandler templatesHandler = new TemplatesHandler();
     private ConcurrentHashMap<Integer, User> authedUsers = new ConcurrentHashMap<Integer, User>();
     private final Config authConfig;
 
@@ -110,6 +111,9 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/admin/ipbans/lift", "ipbans.manage", new AllowedMethodsHandler(ipBansHandler::lift, Methods.POST))
                 .addPermGatedPrefixPath("/admin/ipbans/accounts", "reports.view", new AllowedMethodsHandler(ipBansHandler::accounts, Methods.GET))
                 .addPermGatedPrefixPath("/admin/ipbans", "reports.view", new AllowedMethodsHandler(ipBansHandler::list, Methods.GET))
+                .addPermGatedPrefixPath("/admin/templates/hide", "templates.moderate", new AllowedMethodsHandler(templatesHandler::hide, Methods.POST))
+                .addPermGatedPrefixPath("/admin/templates/restore", "templates.moderate", new AllowedMethodsHandler(templatesHandler::restore, Methods.POST))
+                .addPermGatedPrefixPath("/admin/templates", "templates.moderate", new AllowedMethodsHandler(templatesHandler::adminList, Methods.GET))
                 .addPermGatedPrefixPath("/admin/alert", "user.alert", new AllowedMethodsHandler(staffActions::alert, Methods.POST))
                 .addPermGatedPrefixPath("/admin/roles", "user.roles", staffActions::roles)
                 .addPermGatedPrefixPath("/admin/delete", "chat.delete", webHandler::deleteChatMessage)
@@ -135,6 +139,13 @@ public class UndertowServer {
             .postPermGated("/factions", "faction.create", new JsonReader(new RateLimitingHandler(webHandler::manageFactions, "http:manageFactions", (int) App.getConfig().getDuration("server.limits.manageFactions.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.manageFactions.count"), App.getConfig().getBoolean("server.limits.manageFactions.global"))))
             .putPermGated("/factions/{fid}", "faction.edit", new JsonReader(new RateLimitingHandler(webHandler::manageFactions, "http:manageFactions", (int) App.getConfig().getDuration("server.limits.manageFactions.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.manageFactions.count"), App.getConfig().getBoolean("server.limits.manageFactions.global"))))
             .deletePermGated("/factions/{fid}", "faction.delete", new JsonReader(new RateLimitingHandler(webHandler::manageFactions, "http:manageFactions", (int) App.getConfig().getDuration("server.limits.manageFactions.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.manageFactions.count"), App.getConfig().getBoolean("server.limits.manageFactions.global"))))
+            // PLVTuber: shared templates (short #tpl= links), see TemplatesHandler
+            .getPermGated("/templates", "board.info", new DisableCacheHandler(templatesHandler::list))
+            .getPermGated("/templates/{code}", "board.info", new DisableCacheHandler(templatesHandler::get))
+            .getPermGated("/templates/{code}/image", "board.info", templatesHandler::image)
+            .postPermGated("/templates", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::create), "http:shareTemplate", (int) App.getConfig().getDuration("server.limits.shareTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.shareTemplate.count")))
+            .postPermGated("/templates/{code}/move", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::move), "http:moveTemplate", (int) App.getConfig().getDuration("server.limits.moveTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.moveTemplate.count")))
+            .postPermGated("/templates/{code}/delete", "templates.share", templatesHandler::delete)
             .setFallbackHandler(pathHandler);
         //EncodingHandler encoder = new EncodingHandler(mainHandler, new ContentEncodingRepository().addEncodingHandler("gzip", new GzipEncodingProvider(), 50, Predicates.parse("max-content-size(1024)")));
 

@@ -380,6 +380,34 @@ public class Database {
                 "at TIMESTAMPTZ NOT NULL DEFAULT NOW()," +
                 "PRIMARY KEY (ban_id, uid));")
                 .execute();
+            // PLVTuber: shared templates. A player shares the template on their canvas as a short
+            // link (#tpl=ID); the image is kept here, so a file from their computer can be shared
+            // too. There is no public list and no review: staff take a link down (hidden) when
+            // they see it abused. Links carry the random code, never the id, so they cannot be
+            // found by counting.
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS public_templates (" +
+                "id SERIAL PRIMARY KEY," +
+                "code CHAR(10) NOT NULL UNIQUE," +
+                "uid INT NOT NULL REFERENCES users(id) ON DELETE CASCADE," +
+                "title TEXT NOT NULL," +
+                "image BYTEA NOT NULL," +
+                "image_w INT NOT NULL," +
+                "image_h INT NOT NULL," +
+                "x INT NOT NULL," +
+                "y INT NOT NULL," +
+                "width INT NOT NULL DEFAULT -1," +
+                "convert_mode TEXT NOT NULL DEFAULT 'unconverted'," +
+                "status TEXT NOT NULL DEFAULT 'active'," +
+                "reason TEXT," +
+                "reviewed_by INT," +
+                "reviewed_at TIMESTAMPTZ," +
+                "created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()," +
+                "updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()," +
+                "CONSTRAINT public_templates_status CHECK (status IN ('active', 'hidden')));" +
+                "CREATE INDEX IF NOT EXISTS _public_templates_status ON public_templates (status);" +
+                "CREATE INDEX IF NOT EXISTS _public_templates_uid ON public_templates (uid);")
+                .execute();
         });
     }
 
@@ -2782,6 +2810,170 @@ public class Database {
                 "INSERT INTO ip_ban_hits (ban_id, uid) VALUES (:ban, :uid) ON CONFLICT DO NOTHING")
             .bind("ban", banId)
             .bind("uid", uid)
+            .execute()) > 0;
+    }
+
+    // --- PLVTuber: public templates ------------------------------------------------------------
+
+    /** A row of public_templates without the image bytes. Times are Unix seconds (0 = none). */
+    public static final class PublicTemplate {
+        public final int id;
+        public final String code;
+        public final int uid;
+        public final String author;
+        public final String title;
+        public final int imageWidth;
+        public final int imageHeight;
+        public final int x;
+        public final int y;
+        public final int width;
+        public final String convertMode;
+        public final String status;
+        public final String reason;
+        public final String reviewedBy;
+        public final long reviewedAt;
+        public final long createdAt;
+        public final long updatedAt;
+
+        PublicTemplate(ResultSet rs) throws SQLException {
+            this.id = rs.getInt("id");
+            this.code = rs.getString("code");
+            this.uid = rs.getInt("uid");
+            this.author = rs.getString("author");
+            this.title = rs.getString("title");
+            this.imageWidth = rs.getInt("image_w");
+            this.imageHeight = rs.getInt("image_h");
+            this.x = rs.getInt("x");
+            this.y = rs.getInt("y");
+            this.width = rs.getInt("width");
+            this.convertMode = rs.getString("convert_mode");
+            this.status = rs.getString("status");
+            this.reason = rs.getString("reason");
+            this.reviewedBy = rs.getString("reviewed_by_name");
+            this.reviewedAt = rs.getLong("reviewed_s");
+            this.createdAt = rs.getLong("created_s");
+            this.updatedAt = rs.getLong("updated_s");
+        }
+    }
+
+    private static final String PUBLIC_TEMPLATE_COLUMNS =
+        "t.id, t.code, t.uid, u.username AS author," +
+        " t.title, t.image_w, t.image_h, t.x, t.y, t.width, t.convert_mode, t.status, t.reason," +
+        " ru.username AS reviewed_by_name," +
+        " COALESCE(EXTRACT(EPOCH FROM t.reviewed_at), 0)::BIGINT AS reviewed_s," +
+        " COALESCE(EXTRACT(EPOCH FROM t.created_at), 0)::BIGINT AS created_s," +
+        " COALESCE(EXTRACT(EPOCH FROM t.updated_at), 0)::BIGINT AS updated_s" +
+        " FROM public_templates t JOIN users u ON u.id = t.uid" +
+        " LEFT JOIN users ru ON ru.id = t.reviewed_by";
+
+    /** Templates with this status, newest first (hidden: most recently taken down first). */
+    public List<PublicTemplate> listPublicTemplates(String status, int limit) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT " + PUBLIC_TEMPLATE_COLUMNS + " WHERE t.status = :status" +
+                " ORDER BY COALESCE(t.reviewed_at, t.created_at) DESC, t.id DESC LIMIT :limit")
+            .bind("status", status)
+            .bind("limit", limit)
+            .map((rs, ctx) -> new PublicTemplate(rs))
+            .list());
+    }
+
+    /** Everything one player published, newest first. */
+    public List<PublicTemplate> listPublicTemplatesOf(int uid) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT " + PUBLIC_TEMPLATE_COLUMNS + " WHERE t.uid = :uid ORDER BY t.created_at DESC, t.id DESC")
+            .bind("uid", uid)
+            .map((rs, ctx) -> new PublicTemplate(rs))
+            .list());
+    }
+
+    public Optional<PublicTemplate> getPublicTemplate(int id) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT " + PUBLIC_TEMPLATE_COLUMNS + " WHERE t.id = :id")
+            .bind("id", id)
+            .map((rs, ctx) -> new PublicTemplate(rs))
+            .findOne());
+    }
+
+    /** By the random code in its link. */
+    public Optional<PublicTemplate> getPublicTemplateByCode(String code) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT " + PUBLIC_TEMPLATE_COLUMNS + " WHERE t.code = :code")
+            .bind("code", code)
+            .map((rs, ctx) -> new PublicTemplate(rs))
+            .findOne());
+    }
+
+    public Optional<byte[]> getPublicTemplateImage(int id) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT image FROM public_templates WHERE id = :id")
+            .bind("id", id)
+            .mapTo(byte[].class)
+            .findOne());
+    }
+
+    /** How many links this player has that still work. */
+    public int countActivePublicTemplatesOf(int uid) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT COUNT(*)::INT FROM public_templates WHERE uid = :uid AND status = 'active'")
+            .bind("uid", uid)
+            .mapTo(Integer.class)
+            .one());
+    }
+
+    public int countPublicTemplates(String status) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT COUNT(*)::INT FROM public_templates WHERE status = :status")
+            .bind("status", status)
+            .mapTo(Integer.class)
+            .one());
+    }
+
+    /** @return the new template's id (its link works at once) */
+    public int createPublicTemplate(String code, int uid, String title, byte[] png, int imageW, int imageH,
+                                    int x, int y, int width, String convertMode) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "INSERT INTO public_templates (code, uid, title, image, image_w, image_h, x, y, width, convert_mode)" +
+                " VALUES (:code, :uid, :title, :image, :iw, :ih, :x, :y, :width, :convert) RETURNING id")
+            .bind("code", code)
+            .bind("uid", uid)
+            .bind("title", title)
+            .bind("image", png)
+            .bind("iw", imageW)
+            .bind("ih", imageH)
+            .bind("x", x)
+            .bind("y", y)
+            .bind("width", width)
+            .bind("convert", convertMode)
+            .mapTo(Integer.class)
+            .one());
+    }
+
+    /** Position and size only (the author moved their template); the image and title stay. */
+    public boolean movePublicTemplate(int id, int x, int y, int width) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "UPDATE public_templates SET x = :x, y = :y, width = :width, updated_at = NOW() WHERE id = :id")
+            .bind("id", id)
+            .bind("x", x)
+            .bind("y", y)
+            .bind("width", width)
+            .execute()) > 0;
+    }
+
+    /**
+     * Staff take a link down (active -> hidden) or bring it back (hidden -> active).
+     * @return false when the template is not in {@code from} any more (someone else acted first)
+     */
+    public boolean setPublicTemplateStatus(int id, String from, String to, Integer reviewedBy, String reason) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "UPDATE public_templates SET status = :to, reason = :reason, reviewed_by = :by, reviewed_at = NOW()," +
+                " updated_at = NOW() WHERE id = :id AND status = :from")
+            .bind("id", id)
+            .bind("from", from)
+            .bind("to", to)
+            .bind("by", reviewedBy)
+            .bind("reason", reason)
+            .execute()) > 0;
+    }
+
+    public boolean deletePublicTemplate(int id) {
+        return jdbi.withHandle(handle -> handle.createUpdate("DELETE FROM public_templates WHERE id = :id")
+            .bind("id", id)
             .execute()) > 0;
     }
 }

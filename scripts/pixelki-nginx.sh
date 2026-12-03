@@ -26,6 +26,8 @@ read -r -d '' SITE_MAIN <<'NGINX' || true
 # Pixelki canvas (pxls-web on 127.0.0.1:4011). certbot adds the 443 block.
 server {
     server_name pixelki.plvtuber.pl;
+    # published templates are sent as base64 (pxls TemplatesHandler keeps them under 1 MB)
+    client_max_body_size 2m;
 
     location / {
         proxy_pass http://127.0.0.1:4011;
