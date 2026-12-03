@@ -6,6 +6,7 @@ import org.pac4j.core.credentials.Credentials;
 import org.pac4j.core.credentials.TokenCredentials;
 import org.pac4j.core.profile.UserProfile;
 import org.pac4j.core.profile.creator.ProfileCreator;
+import org.pac4j.core.util.InitializableObject;
 import org.pac4j.core.client.*;
 import org.pac4j.core.client.direct.AnonymousClient;
 import org.pac4j.http.client.direct.HeaderClient;
@@ -89,11 +90,17 @@ public class OpenIDConfig implements ConfigFactory {
                 });
             }
             
-            final OidcClient oidcClient = new OidcClient(oidcConfiguration);
+            final OidcClient oidcClient = new RenewingOidcClient(oidcConfiguration);
             oidcClient.setCallbackUrl(callbackUri.toString());
             oidcClient.init();
-            
+
             var profileCreator = oidcClient.getProfileCreator();
+            // PLVTuber: pac4j sets these up lazily on the first request. After a restart many
+            // players reconnect at once, and a request could use the profile creator before its
+            // profile definition was set (NullPointerException in OidcProfileCreator.create,
+            // that player logged out). Set them up now, before the server takes requests.
+            if (profileCreator instanceof InitializableObject) ((InitializableObject) profileCreator).init();
+            if (oidcClient.getAuthenticator() instanceof InitializableObject) ((InitializableObject) oidcClient.getAuthenticator()).init();
             final HeaderClient bearerClient = new HeaderClient("Authorization", "Bearer", new ProfileCreator() {
                 @Override
                 public Optional<UserProfile> create(CallContext ctx, Credentials credentials) {
