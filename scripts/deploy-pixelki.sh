@@ -21,7 +21,7 @@
 set -euo pipefail
 
 HOST="roshi-server"
-BRANCH="plvtuber-2026"
+BRANCH="main"
 DOMAIN="pixelki.plvtuber.pl"
 OLD_DOMAIN="pxls.plvtuber.pl"
 WEB_PORT=4011

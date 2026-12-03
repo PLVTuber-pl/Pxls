@@ -24,7 +24,7 @@
 set -euo pipefail
 
 HOST="roshi-server"
-BRANCH="plvtuber-2026"
+BRANCH="main"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"          # pxls/
 PXLS="$HERE"
 WEB="$(cd "$HERE/../pxls-web" && pwd)"
