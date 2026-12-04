@@ -18,8 +18,9 @@ import java.util.Map;
  * stats service; this is the small built-in version). Rankings, totals, colour use and
  * pixels per day, rebuilt at most once a minute so page views never load the database.
  *
- * Rankings leave out shadowbanned and currently banned players. Only names and counts
- * are published, which the canvas already shows to anyone (chat, pixel lookup).
+ * Rankings leave out shadowbanned and currently banned players. Only names, counts and
+ * the faction tag shown in chat are published, which the canvas already shows to anyone
+ * (chat, pixel lookup).
  */
 public class StatsHandler {
     private static final Logger logger = LogManager.getLogger("Stats");
@@ -135,6 +136,11 @@ public class StatsHandler {
             JsonObject o = new JsonObject();
             o.addProperty("name", (String) row.get("username"));
             o.addProperty("pixels", ((Number) row.get("pixels")).longValue());
+            // the faction the player shows next to their name in chat, if any
+            if (row.get("faction_tag") != null) {
+                o.addProperty("factionTag", (String) row.get("faction_tag"));
+                o.addProperty("factionColor", ((Number) row.get("faction_color")).intValue());
+            }
             arr.add(o);
         }
         return arr;

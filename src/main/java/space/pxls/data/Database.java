@@ -2316,16 +2316,21 @@ public class Database {
             .mapTo(Long.class).one());
     }
 
-    /** Top players by pixel_count or pixel_count_alltime, without banned or shadowbanned users. */
+    /**
+     * Top players by pixel_count or pixel_count_alltime, without banned or shadowbanned users,
+     * with the tag of the faction each one displays (only while still a member).
+     */
     public List<Map<String, Object>> getStatsRanking(String column, int limit) {
         if (!column.equals("pixel_count") && !column.equals("pixel_count_alltime")) {
             throw new IllegalArgumentException(column);
         }
         return jdbi.withHandle(handle -> handle.createQuery(
-                "SELECT username, " + column + " AS pixels FROM users " +
-                "WHERE " + column + " > 0 AND NOT is_shadow_banned " +
-                "AND (ban_expiry IS NULL OR ban_expiry < NOW()) " +
-                "ORDER BY " + column + " DESC, id ASC LIMIT :limit")
+                "SELECT u.username, u." + column + " AS pixels, f.tag AS faction_tag, f.color AS faction_color " +
+                "FROM users u LEFT JOIN faction f ON f.id = u.displayed_faction " +
+                "AND EXISTS (SELECT 1 FROM faction_membership m WHERE m.fid = f.id AND m.uid = u.id) " +
+                "WHERE u." + column + " > 0 AND NOT u.is_shadow_banned " +
+                "AND (u.ban_expiry IS NULL OR u.ban_expiry < NOW()) " +
+                "ORDER BY u." + column + " DESC, u.id ASC LIMIT :limit")
             .bind("limit", limit)
             .mapToMap()
             .list());
