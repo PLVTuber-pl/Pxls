@@ -42,6 +42,12 @@ services:
             - "login.plvtuber.pl:${PXLS_HOST_IP:?set PXLS_HOST_IP in .env (deploy-pixelki.sh does)}"
             - "plvtuber.pl:${PXLS_HOST_IP:?set PXLS_HOST_IP in .env (deploy-pixelki.sh does)}"
         restart: unless-stopped
+        # Logs outlive a deploy (json-file logs went with every recreated container).
+        # Read on the host: journalctl -t pixelki-backend --since today
+        logging:
+            driver: journald
+            options:
+                tag: pixelki-backend
         # login.plvtuber.pl client + event switch, server-side only (see .env.example)
         env_file:
             - path: .env
