@@ -172,7 +172,7 @@ public final class LockstepDetector {
             int days = App.getDatabase().getIpPairDays(newer.getId()).getOrDefault(older.getId(), 1);
             String message = String.format("Wspólne IP (kod %s) z kontami: %s (ID %d, %d. dzień). %s",
                     String.join(", ", codes), older.getName(), older.getId(), days, note);
-            rid = App.getDatabase().insertIpMatchReport(newer.getId(), message, days);
+            rid = App.getDatabase().insertIpMatchReport(newer.getId(), message, days, List.of(older.getId()));
         }
         if (rid != null && onePerson)
             App.getServer().broadcastToStaff(new ServerReceivedReport(rid, ServerReceivedReport.REPORT_TYPE_CANVAS));

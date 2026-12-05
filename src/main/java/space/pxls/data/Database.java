@@ -23,6 +23,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -342,6 +343,20 @@ public class Database {
                 "        CAST((TO_TIMESTAMP(r.time) AT TIME ZONE 'Europe/Warsaw') AS DATE)" +
                 " FROM reports r, REGEXP_MATCHES(r.message, '\\(ID: (\\d+)\\)', 'g') AS m" +
                 " WHERE r.who = 0 AND r.reported IS NOT NULL AND r.time IS NOT NULL AND r.reported <> CAST(m[1] AS INT)" +
+                " ON CONFLICT DO NOTHING")
+                .execute();
+            // PLVTuber: which pairs of accounts each same-IP report is about (a < b, the
+            // reported account and each account it lists). A pair that already has an open
+            // report gets a note there instead of a new report, and a pair whose report was
+            // closed stays quiet (see UserAuthedTask). Reports from before this table are filled
+            // in from their message, which names every other account as "(ID n," or "(ID: n)".
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS ip_report_pairs (report INT NOT NULL, a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (report, a, b));" +
+                "CREATE INDEX IF NOT EXISTS _ip_report_pairs_ab ON ip_report_pairs (a, b);" +
+                "INSERT INTO ip_report_pairs (report, a, b)" +
+                " SELECT r.id, LEAST(r.reported, CAST(m[1] AS INT)), GREATEST(r.reported, CAST(m[1] AS INT))" +
+                " FROM reports r, REGEXP_MATCHES(r.message, '[(]ID:{0,1} ([0-9]+)[,)]', 'g') AS m" +
+                " WHERE r.who = 0 AND r.reported IS NOT NULL AND r.reported <> CAST(m[1] AS INT)" +
                 " ON CONFLICT DO NOTHING")
                 .execute();
             // PLVTuber: personal API tokens for staff (mod actions from a terminal). Only a
@@ -2460,23 +2475,58 @@ public class Database {
     }
 
     /**
-     * Adds a note to the newest open IP-match report that links the two accounts (filed on
-     * either one, listing the other).
+     * Adds a note to the newest open IP-match report about the two accounts.
      * @return the report's id, or null when there is no such open report
      */
     public Integer appendToOpenIpMatchReport(int one, int other, String note) {
-        return jdbi.withHandle(handle -> handle.createQuery(
-                "UPDATE reports SET message = message || ' ' || :note WHERE id = (" +
-                " SELECT id FROM reports WHERE NOT closed AND ip_days IS NOT NULL" +
-                " AND ((reported = :one AND message LIKE '%(ID ' || :other || ',%')" +
-                "   OR (reported = :other AND message LIKE '%(ID ' || :one || ',%'))" +
-                " ORDER BY time DESC LIMIT 1) RETURNING id")
+        IpPairReports found = getIpPairReports(one, other);
+        if (found.openReport == null) return null;
+        appendToIpMatchReport(found.openReport, note, null);
+        return found.openReport;
+    }
+
+    /**
+     * Adds a note to an IP-match report and raises its day count to {@code ipDays} (when
+     * given and higher), so the panel shows how often the pair keeps meeting.
+     */
+    public void appendToIpMatchReport(int report, String note, Integer ipDays) {
+        jdbi.useHandle(handle -> handle.createUpdate(
+                "UPDATE reports SET message = message || ' ' || :note," +
+                " ip_days = GREATEST(ip_days, COALESCE(:days, ip_days)) WHERE id = :id")
                 .bind("note", note)
-                .bind("one", one)
-                .bind("other", other)
-                .mapTo(Integer.class)
-                .findFirst()
-                .orElse(null));
+                .bind("days", ipDays)
+                .bind("id", report)
+                .execute());
+    }
+
+    /** The same-IP reports about a pair of accounts: the newest open one and newest closed one. */
+    public IpPairReports getIpPairReports(int one, int other) {
+        return jdbi.withHandle(handle -> {
+            Integer open = null, closed = null;
+            for (Map.Entry<Integer, Boolean> e : handle.createQuery(
+                    "SELECT r.id, r.closed FROM ip_report_pairs p JOIN reports r ON r.id = p.report" +
+                    " WHERE p.a = :a AND p.b = :b ORDER BY r.time DESC")
+                    .bind("a", Math.min(one, other))
+                    .bind("b", Math.max(one, other))
+                    .map((rs, ctx) -> new SimpleEntry<>(rs.getInt("id"), rs.getBoolean("closed")))
+                    .list()) {
+                if (e.getValue()) { if (closed == null) closed = e.getKey(); }
+                else if (open == null) open = e.getKey();
+            }
+            return new IpPairReports(open, closed);
+        });
+    }
+
+    public static class IpPairReports {
+        /** Newest open report about the pair, or null. */
+        public final Integer openReport;
+        /** Newest closed report about the pair, or null. */
+        public final Integer closedReport;
+
+        IpPairReports(Integer openReport, Integer closedReport) {
+            this.openReport = openReport;
+            this.closedReport = closedReport;
+        }
     }
 
     /** Short codes of the IPs (an IPv6 /64 as one) both accounts have used. */
@@ -2507,16 +2557,29 @@ public class Database {
         return result;
     }
 
-    /** An automatic IP-match report, with the most days any listed pair has been seen together. */
-    public Integer insertIpMatchReport(int reported, String message, int ipDays) {
-        return jdbi.withHandle(handle -> handle.createUpdate("INSERT INTO reports (who, pixel_id, x, y, message, reported, time, ip_days)" +
-                " VALUES (0, 0, 0, 0, :message, :reported, (SELECT EXTRACT(EPOCH FROM NOW())), :days)")
-                .bind("message", message)
-                .bind("reported", reported)
-                .bind("days", ipDays)
-                .executeAndReturnGeneratedKeys("id")
-                .mapTo(Integer.TYPE)
-                .first());
+    /**
+     * An automatic IP-match report, with the most days any listed pair has been seen
+     * together. {@code others} are the accounts it links to the reported one.
+     */
+    public Integer insertIpMatchReport(int reported, String message, int ipDays, Collection<Integer> others) {
+        return jdbi.inTransaction(handle -> {
+            int id = handle.createUpdate("INSERT INTO reports (who, pixel_id, x, y, message, reported, time, ip_days)" +
+                    " VALUES (0, 0, 0, 0, :message, :reported, (SELECT EXTRACT(EPOCH FROM NOW())), :days)")
+                    .bind("message", message)
+                    .bind("reported", reported)
+                    .bind("days", ipDays)
+                    .executeAndReturnGeneratedKeys("id")
+                    .mapTo(Integer.TYPE)
+                    .first();
+            for (int other : others) {
+                handle.createUpdate("INSERT INTO ip_report_pairs (report, a, b) VALUES (:id, :a, :b) ON CONFLICT DO NOTHING")
+                        .bind("id", id)
+                        .bind("a", Math.min(reported, other))
+                        .bind("b", Math.max(reported, other))
+                        .execute();
+            }
+            return id;
+        });
     }
 
     private final java.util.concurrent.ConcurrentHashMap<String, String> ipCodeCache = new java.util.concurrent.ConcurrentHashMap<>();
