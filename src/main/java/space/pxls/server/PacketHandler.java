@@ -83,9 +83,9 @@ public class PacketHandler {
                     user.getBanReason(),
                     user.loginsWithIP() ? "ip" : "service",
                     user.getPlaceOverrides(),
-                    user.isChatbanned(),
-                    App.getDatabase().getChatBanReason(user.getId()),
-                    user.isPermaChatbanned(),
+                    !user.canChat(),
+                    user.getEffectiveChatBanReason(),
+                    user.isEffectivelyPermaChatbanned(),
                     user.getChatbanExpiryTime(),
                     user.isRenameRequested(true),
                     user.getVisibleLogins(),
@@ -402,7 +402,7 @@ public class PacketHandler {
     }
 
     public void handleChatbanState(WebSocketChannel channel, User user, ClientChatbanState clientChatbanState) {
-        server.send(channel, new ServerChatbanState(user.isPermaChatbanned(), user.getChatbanReason(), user.getChatbanExpiryTime()));
+        server.send(channel, new ServerChatbanState(user.isEffectivelyPermaChatbanned(), user.isChatbanned() ? user.getChatbanReason() : user.getEffectiveChatBanReason(), user.getChatbanExpiryTime()));
     }
 
     public void handleChatMessage(WebSocketChannel channel, User user, ClientChatMessage clientChatMessage) {

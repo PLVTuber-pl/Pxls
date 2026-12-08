@@ -472,6 +472,7 @@ public class User {
         //   null = unban
         //   0 = perma
         //   n = timed
+        boolean chatBlockedBefore = isChatBlockedByPermaBan();
         if (timeFromNowSeconds == null) {
             this.banExpiryTime = null;
         } else if (timeFromNowSeconds == 0) {
@@ -481,13 +482,40 @@ public class User {
         }
         App.getDatabase().updateBan(this, timeFromNowSeconds);
         if (!skipSendUserData) sendUserData();
+        // Open tabs lock or unlock the chat box now; a chat ban of its own keeps its own notices.
+        boolean chatBlockedAfter = isChatBlockedByPermaBan();
+        if (chatBlockedBefore != chatBlockedAfter && !isChatbanned()) {
+            App.getServer().getPacketHandler().sendChatban(this,
+                new ServerChatBan(chatBlockedAfter, chatBlockedAfter ? getBanReason() : null, 0L));
+        }
     }
 
     public boolean canChat() {
         if (App.getConfig().getBoolean("chat.canvasBanRespected") && isBanned()) {
             return false;
         }
+        if (isChatBlockedByPermaBan()) return false;
         return !isChatbanned();
+    }
+
+    /**
+     * A permanent canvas ban also closes chat (chat.permaBanBlocksChat); a timed canvas ban
+     * does not, so a player sitting out a short ban can still talk. No chat ban row is written:
+     * lifting the canvas ban opens chat again.
+     */
+    public boolean isChatBlockedByPermaBan() {
+        return isPermaBanned() && App.getConfig().getBoolean("chat.permaBanBlocksChat");
+    }
+
+    /** Chat ban as the client should show it: its own chat ban, or the permanent canvas ban. */
+    public boolean isEffectivelyPermaChatbanned() {
+        return isPermaChatbanned() || isChatBlockedByPermaBan();
+    }
+
+    /** The reason shown with a chat block: the chat ban's own, or the permanent canvas ban's. */
+    public String getEffectiveChatBanReason() {
+        if (!isChatbanned() && isChatBlockedByPermaBan()) return getBanReason();
+        return App.getDatabase().getChatBanReason(getId());
     }
 
     public boolean isChatbanned() {
