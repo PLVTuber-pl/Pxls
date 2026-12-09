@@ -610,6 +610,48 @@ public class Database {
     }
 
     /**
+     * PLVTuber: pixels to roll back inside a rectangle, with no ban involved (staff region rollback).
+     * Picks the current pixels in the box placed within the last {@code fromSeconds}, by
+     * {@code authors} when given (anyone otherwise), and walks each one back through its history
+     * to the pixel it covered: past pixels by the same authors (or, with no authors, past
+     * anything placed inside the window) and past undone pixels. {@code toPixel} is null when
+     * nothing is left underneath, which means the default canvas.
+     */
+    public List<DBRollbackPixel> getRegionRollbackPixels(int x1, int y1, int x2, int y2, int fromSeconds, Set<Integer> authors) {
+        boolean byAuthors = authors != null && !authors.isEmpty();
+        return jdbi.withHandle(handle -> {
+            long cutoff = handle.select("SELECT (NOW() - :seconds * '1 SECOND'::INTERVAL)::timestamp AS t")
+                .bind("seconds", fromSeconds)
+                .map((r, ctx) -> r.getTimestamp("t").getTime())
+                .first();
+            String sql = "SELECT id, secondary_id FROM pixels WHERE most_recent"
+                + " AND x BETWEEN :x1 AND :x2 AND y BETWEEN :y1 AND :y2"
+                + " AND (time + :seconds * '1 SECOND'::INTERVAL > NOW())"
+                + (byAuthors ? " AND who IN (<authors>)" : "")
+                + " ORDER BY id";
+            var select = handle.select(sql)
+                .bind("x1", Math.min(x1, x2)).bind("x2", Math.max(x1, x2))
+                .bind("y1", Math.min(y1, y2)).bind("y2", Math.max(y1, y2))
+                .bind("seconds", fromSeconds);
+            if (byAuthors) select = select.bindList("authors", List.copyOf(authors));
+            return select.mapToMap()
+                .map(entry -> {
+                    DBPixelPlacementFull toPixel = null;
+                    Object prev = entry.get("secondary_id");
+                    if (prev != null) {
+                        toPixel = getPixelByID(handle, toIntExact(((Number) prev).longValue()));
+                        while (toPixel != null && (toPixel.undoAction
+                            || (byAuthors ? authors.contains(toPixel.userId) : toPixel.time > cutoff))) {
+                            toPixel = toPixel.secondaryId != 0 ? getPixelByID(handle, toPixel.secondaryId) : null;
+                        }
+                    }
+                    return new DBRollbackPixel(toPixel, toIntExact(((Number) entry.get("id")).longValue()));
+                })
+                .list();
+        });
+    }
+
+    /**
      * Gets all undo pixels by the specified user.
      * @param who The user.
      * @return A list of undo pixels.

@@ -1128,6 +1128,30 @@ public class App {
     }
 
 
+    /**
+     * PLVTuber: puts the given region rollback on the board, in the database (as rollback rows
+     * owned by the staff member, so unbanning a player never brings the pixels back) and on
+     * every open canvas. Returns how many pixels changed.
+     */
+    public static int applyRegionRollback(User staff, List<DBRollbackPixel> pixels) {
+        List<ServerPlace.Pixel> forBroadcast = new ArrayList<>();
+        for (DBRollbackPixel rbPixel : pixels) {
+            if (rbPixel.toPixel != null) {
+                putPixel(rbPixel.toPixel.x, rbPixel.toPixel.y, rbPixel.toPixel.color, staff, true, "", false, "region rollback");
+                forBroadcast.add(new ServerPlace.Pixel(rbPixel.toPixel.x, rbPixel.toPixel.y, rbPixel.toPixel.color));
+                database.putRollbackPixel(staff, rbPixel.fromId, rbPixel.toPixel.id);
+            } else {
+                DBPixelPlacementFull fromPixel = database.getPixelByID(rbPixel.fromId);
+                byte blank = getDefaultPixel(fromPixel.x, fromPixel.y);
+                putPixel(fromPixel.x, fromPixel.y, blank, staff, true, "", false, "region rollback");
+                forBroadcast.add(new ServerPlace.Pixel(fromPixel.x, fromPixel.y, (int) blank));
+                database.putRollbackPixelNoPrevious(fromPixel.x, fromPixel.y, staff, fromPixel.id);
+            }
+        }
+        if (!forBroadcast.isEmpty()) server.broadcastNoShadow(new ServerPlace(forBroadcast));
+        return forBroadcast.size();
+    }
+
     public static void undoRollback(User who) {
         XnioWorker worker = server.getServer().getWorker();
         worker.execute(() -> undoRollback_(who));

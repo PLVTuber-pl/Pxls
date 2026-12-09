@@ -5,6 +5,8 @@ import io.undertow.util.Methods;
 import io.undertow.util.StatusCodes;
 import io.undertow.websockets.core.WebSocketChannel;
 import space.pxls.App;
+import space.pxls.data.DBPixelPlacementFull;
+import space.pxls.data.DBRollbackPixel;
 import space.pxls.server.packets.socket.ServerAlert;
 import space.pxls.user.Role;
 import space.pxls.user.User;
@@ -13,6 +15,9 @@ import space.pxls.util.AuthReader;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -30,6 +35,9 @@ import static space.pxls.server.ApiTokensHandler.sendJson;
  *   POST /admin/alert   username, message          (user.alert) same as the panel's alert
  *   GET  /admin/roles   username                   (user.roles) the user's roles + all role ids
  *   POST /admin/roles   username, roles            (user.roles) comma-separated ids, "-" = none
+ *   POST /admin/rollbackRegion x1, y1, x2, y2, seconds, users?, reason, dry?   (board.rollback.region)
+ *        puts a rectangle back the way it was before the last `seconds`, or before the
+ *        listed players drew over it, without banning anyone; dry=1 only counts
  */
 public class StaffActionsHandler {
     private static final int MAX_ALERT = 500;
@@ -71,6 +79,83 @@ public class StaffActionsHandler {
             delivered++;
         }
         sendJson(exchange, Map.of("username", target.getName(), "delivered", delivered));
+    }
+
+    /** Biggest box one region rollback may touch (a 200x200 square). */
+    private static final int MAX_REGION_AREA = 40_000;
+    /** How far back a region rollback may reach. */
+    private static final int MAX_REGION_SECONDS = 7 * 24 * 3600;
+
+    public void rollbackRegion(HttpServerExchange exchange) {
+        User staff = exchange.getAttachment(AuthReader.USER);
+        int x1, y1, x2, y2, seconds;
+        try {
+            x1 = Integer.parseInt(form(exchange, "x1").trim());
+            y1 = Integer.parseInt(form(exchange, "y1").trim());
+            x2 = Integer.parseInt(form(exchange, "x2").trim());
+            y2 = Integer.parseInt(form(exchange, "y2").trim());
+            seconds = Integer.parseInt(form(exchange, "seconds").trim());
+        } catch (NullPointerException | NumberFormatException e) {
+            send(exchange, StatusCodes.BAD_REQUEST, "x1, y1, x2, y2 and seconds are required whole numbers");
+            return;
+        }
+        String reason = form(exchange, "reason");
+        String usersRaw = form(exchange, "users");
+        boolean dry = "1".equals(form(exchange, "dry")) || "true".equalsIgnoreCase(form(exchange, "dry"));
+        if (staff == null) {
+            send(exchange, StatusCodes.UNAUTHORIZED, "Not signed in");
+            return;
+        }
+        if (!dry && (reason == null || reason.isBlank())) {
+            send(exchange, StatusCodes.BAD_REQUEST, "reason is required");
+            return;
+        }
+        int w = App.getWidth(), h = App.getHeight();
+        if (Math.min(x1, x2) < 0 || Math.min(y1, y2) < 0 || Math.max(x1, x2) >= w || Math.max(y1, y2) >= h) {
+            send(exchange, StatusCodes.BAD_REQUEST, "The box must lie on the canvas (0-" + (w - 1) + ", 0-" + (h - 1) + ")");
+            return;
+        }
+        long area = (long) (Math.abs(x2 - x1) + 1) * (Math.abs(y2 - y1) + 1);
+        if (area > MAX_REGION_AREA) {
+            send(exchange, StatusCodes.BAD_REQUEST, "The box is " + area + " pixels; the limit is " + MAX_REGION_AREA);
+            return;
+        }
+        if (seconds <= 0 || seconds > MAX_REGION_SECONDS) {
+            send(exchange, StatusCodes.BAD_REQUEST, "seconds must be between 1 and " + MAX_REGION_SECONDS);
+            return;
+        }
+        Set<Integer> authorIds = new HashSet<>();
+        List<String> authorNames = new ArrayList<>();
+        if (usersRaw != null && !usersRaw.isBlank()) {
+            for (String name : usersRaw.split(",")) {
+                if (name.isBlank()) continue;
+                User author = App.getUserManager().getByName(name.trim());
+                if (author == null) {
+                    send(exchange, StatusCodes.NOT_FOUND, "Cannot find user " + name.trim());
+                    return;
+                }
+                authorIds.add(author.getId());
+                authorNames.add(author.getName());
+            }
+        }
+
+        List<DBRollbackPixel> pixels = App.getDatabase().getRegionRollbackPixels(x1, y1, x2, y2, seconds, authorIds);
+        Map<String, Integer> byAuthor = new TreeMap<>();
+        for (DBRollbackPixel p : pixels) {
+            DBPixelPlacementFull from = App.getDatabase().getPixelByID(p.fromId);
+            User author = from == null ? null : App.getUserManager().getByID(from.userId);
+            byAuthor.merge(author == null ? "<server>" : author.getName(), 1, Integer::sum);
+        }
+        int changed = pixels.size();
+        if (!dry) {
+            changed = App.applyRegionRollback(staff, pixels);
+            App.getDatabase().insertAdminLog(staff.getId(), String.format(
+                "Region rollback %d,%d to %d,%d, last %ds%s: %d pixels reverted (%s). Reason: %s",
+                Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2), seconds,
+                authorNames.isEmpty() ? "" : ", by " + String.join(", ", authorNames),
+                changed, byAuthor, escapeHtml4(reason.trim())));
+        }
+        sendJson(exchange, Map.of("dry", dry, "pixels", changed, "authors", byAuthor));
     }
 
     public void roles(HttpServerExchange exchange) {

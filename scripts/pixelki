@@ -39,6 +39,12 @@ Bans  (durations: 30m, 2h, 1d, 7d; --rollback <duration> undoes their recent pix
   permaban <nick> <reason…> [--rollback <dur>]
   unban <nick> <reason…>                  also restores pixels a ban rolled back
 
+Canvas  (no ban: puts a box of the canvas back the way it was)
+  revert <x1> <y1> <x2> <y2> <since> <reason…> [--by <nick,nick…>] [--yes]
+                                          undoes pixels placed in the box within <since>
+                                          (e.g. 2h), or only those by --by; without --yes
+                                          it only shows what would change
+
 Chat
   chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]
   unchatban <nick> <reason…>
@@ -98,8 +104,8 @@ function parseArgs(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all') flags[a.slice(2)] = true;
-    else if (a === '--rollback' || a === '--purge') flags[a.slice(2)] = argv[++i];
+    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all' || a === '--yes') flags[a.slice(2)] = true;
+    else if (a === '--rollback' || a === '--purge' || a === '--by') flags[a.slice(2)] = argv[++i];
     else rest.push(a);
   }
   return { flags, rest };
@@ -250,6 +256,29 @@ const commands = {
     print(flags, res, d => console.log(d.delivered
       ? `Alert sent to ${d.username} (${d.delivered} open tab${d.delivered === 1 ? '' : 's'}).`
       : `Logged, but ${d.username} has no canvas open right now, so nobody saw it.`));
+  },
+
+  async revert(args, flags) {
+    need(args, 5, 'revert <x1> <y1> <x2> <y2> <since> <reason…> [--by <nick,nick…>] [--yes]');
+    const [x1, y1, x2, y2] = args.slice(0, 4).map(v => {
+      if (!/^\d+$/.test(v)) fail(`"${v}" is not a coordinate.`);
+      return Number(v);
+    });
+    const reason = args.slice(5).join(' ');
+    if (flags.yes && !reason) fail('A reason is required with --yes.');
+    const res = await call('POST', '/admin/rollbackRegion', {
+      form: { x1, y1, x2, y2, seconds: duration(args[4], 'since'), users: flags.by, reason, dry: flags.yes ? undefined : 1 }
+    });
+    print(flags, res, d => {
+      const who = Object.entries(d.authors || {}).map(([n, c]) => `${n} ${c}`).join(', ') || '-';
+      const box = `${Math.min(x1, x2)},${Math.min(y1, y2)} to ${Math.max(x1, x2)},${Math.max(y1, y2)}`;
+      if (d.dry) {
+        console.log(`Would revert ${d.pixels} pixel${d.pixels === 1 ? '' : 's'} in ${box} (${who}).`);
+        if (d.pixels) console.log('Nothing changed yet. Add --yes to do it.');
+      } else {
+        console.log(`Reverted ${d.pixels} pixel${d.pixels === 1 ? '' : 's'} in ${box} (${who}). Nobody was banned.`);
+      }
+    });
   },
 
   async ban(args, flags) {
