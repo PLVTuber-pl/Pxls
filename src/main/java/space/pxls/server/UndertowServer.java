@@ -142,6 +142,8 @@ public class UndertowServer {
             .postPermGated("/factions", "faction.create", new JsonReader(new RateLimitingHandler(webHandler::manageFactions, "http:manageFactions", (int) App.getConfig().getDuration("server.limits.manageFactions.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.manageFactions.count"), App.getConfig().getBoolean("server.limits.manageFactions.global"))))
             .putPermGated("/factions/{fid}", "faction.edit", new JsonReader(new RateLimitingHandler(webHandler::manageFactions, "http:manageFactions", (int) App.getConfig().getDuration("server.limits.manageFactions.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.manageFactions.count"), App.getConfig().getBoolean("server.limits.manageFactions.global"))))
             .deletePermGated("/factions/{fid}", "faction.delete", new JsonReader(new RateLimitingHandler(webHandler::manageFactions, "http:manageFactions", (int) App.getConfig().getDuration("server.limits.manageFactions.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.manageFactions.count"), App.getConfig().getBoolean("server.limits.manageFactions.global"))))
+            // PLVTuber: public faction page (members), see FactionPageHandler
+            .getPermGated("/api/v1/factions/{fid}", "board.info", new FactionPageHandler()::handle)
             // PLVTuber: shared templates (short #tpl= links), see TemplatesHandler
             .getPermGated("/templates", "board.info", new DisableCacheHandler(templatesHandler::list))
             .getPermGated("/templates/{code}", "board.info", new DisableCacheHandler(templatesHandler::get))

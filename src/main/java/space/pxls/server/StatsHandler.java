@@ -98,6 +98,7 @@ public class StatsHandler {
         JsonArray factions = new JsonArray();
         for (Map<String, Object> row : db.getStatsFactionRanking(RANK_SIZE)) {
             JsonObject f = new JsonObject();
+            f.addProperty("id", ((Number) row.get("id")).intValue());
             f.addProperty("name", (String) row.get("name"));
             f.addProperty("tag", (String) row.get("tag"));
             f.addProperty("color", ((Number) row.get("color")).intValue());

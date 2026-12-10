@@ -2435,11 +2435,26 @@ public class Database {
      */
     public List<Map<String, Object>> getStatsFactionRanking(int limit) {
         return jdbi.withHandle(handle -> handle.createQuery(
-                "SELECT f.name, f.tag, f.color, COUNT(u.id) AS members, COALESCE(SUM(u.pixel_count), 0) AS pixels " +
+                "SELECT f.id, f.name, f.tag, f.color, COUNT(u.id) AS members, COALESCE(SUM(u.pixel_count), 0) AS pixels " +
                 "FROM faction f JOIN faction_membership m ON m.fid = f.id JOIN users u ON u.id = m.uid " +
                 "WHERE NOT u.is_shadow_banned AND (u.ban_expiry IS NULL OR u.ban_expiry < NOW()) " +
                 "GROUP BY f.id ORDER BY pixels DESC, members DESC, f.id ASC LIMIT :limit")
             .bind("limit", limit)
+            .mapToMap()
+            .list());
+    }
+
+    /**
+     * Members of one faction for its public page, by canvas pixels (users.pixel_count), without
+     * banned or shadowbanned players (as in the stats rankings). "owner" marks the faction owner.
+     */
+    public List<Map<String, Object>> getFactionMembersPublic(int fid) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                "SELECT u.username, u.pixel_count AS pixels, (u.id = f.owner) AS owner " +
+                "FROM faction f JOIN faction_membership m ON m.fid = f.id JOIN users u ON u.id = m.uid " +
+                "WHERE f.id = :fid AND NOT u.is_shadow_banned AND (u.ban_expiry IS NULL OR u.ban_expiry < NOW()) " +
+                "ORDER BY u.pixel_count DESC, u.pixel_count_alltime DESC, u.id ASC")
+            .bind("fid", fid)
             .mapToMap()
             .list());
     }
