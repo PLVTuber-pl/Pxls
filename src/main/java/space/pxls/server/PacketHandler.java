@@ -103,6 +103,9 @@ public class PacketHandler {
         if (user != null) {
             userdata(channel, user);
             sendCooldownData(channel, user);
+            // PLVTuber: answers to the player's reports they have not dismissed yet
+            var feedback = App.getDatabase().getUnseenReportFeedback(user.getId());
+            if (!feedback.isEmpty()) server.send(channel, new ServerReportFeedback(feedback));
             user.flagForCaptcha();
             server.addAuthedUser(user);
 

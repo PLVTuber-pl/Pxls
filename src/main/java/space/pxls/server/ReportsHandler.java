@@ -9,6 +9,8 @@ import io.undertow.util.StatusCodes;
 import space.pxls.App;
 import space.pxls.data.DBStaffReport;
 import space.pxls.palette.Color;
+import space.pxls.server.packets.socket.ServerReportFeedback;
+import space.pxls.server.packets.socket.ServerReportFeedbackSeen;
 import space.pxls.server.packets.socket.ServerReportUpdated;
 import space.pxls.user.User;
 import space.pxls.util.AuthReader;
@@ -33,14 +35,28 @@ import java.util.regex.Pattern;
  *   GET  /admin/reports?status=open|closed   (reports.view)
  *   GET  /admin/reports/alts?username=…      (reports.view) accounts sharing an IP, IPs hashed
  *   POST /admin/reports/claim   kind, id, release=1 to let go     (reports.manage)
- *   POST /admin/reports/close   kind, id, resolution              (reports.manage)
+ *   POST /admin/reports/close   kind, id, resolution, outcome, reply?   (reports.manage)
  *   POST /admin/reports/reopen  kind, id                          (reports.manage)
+ *
+ * Reporters are answered: closing a player's report needs an outcome (OUTCOMES) and may
+ * carry a reply written for the reporter. The resolution stays a staff-only note. The
+ * reporter gets a notice right away if online, otherwise the next time they open the
+ * canvas, until they dismiss it, and the answer stays in their profile (Zgłoszenia).
+ *
+ *   POST /reports/seen   kind?, id?   (board.report) the player dismissed an answer; no kind = all
  */
 public class ReportsHandler {
     private static final int DEFAULT_LIMIT = 100;
     private static final int MAX_LIMIT = 300;
     private static final int MAX_RESOLUTION = 500;
     private static final Set<String> KINDS = Set.of("canvas", "chat", "system");
+    /**
+     * What a reporter can be told. action: staff acted (ban, cleanup, warning; the reporter is
+     * not told which); no_violation: checked, nothing against the rules; duplicate: the case
+     * was already handled through another report.
+     */
+    public static final Set<String> OUTCOMES = Set.of("action", "no_violation", "duplicate");
+    private static final int MAX_REPLY = 500;
 
     // --- responses ----------------------------------------------------------------------
 
@@ -79,6 +95,8 @@ public class ReportsHandler {
         final Integer closedAt;
         final String resolution;
         final Integer ipDays;
+        final String outcome;
+        final String reply;
 
         ReportView(DBStaffReport r, Map<Integer, Person> people) {
             this.kind = r.kind;
@@ -101,6 +119,8 @@ public class ReportsHandler {
             this.closedAt = r.closedAt;
             this.resolution = r.resolution;
             this.ipDays = r.ipDays;
+            this.outcome = r.outcome;
+            this.reply = r.reply;
         }
     }
 
@@ -216,12 +236,73 @@ public class ReportsHandler {
             return;
         }
         if (resolution.length() > MAX_RESOLUTION) resolution = resolution.substring(0, MAX_RESOLUTION);
-        if (!App.getDatabase().closeReport(t.kind, t.id, t.staff.getId(), resolution)) {
+
+        // A player's report gets an answer; a server report has nobody to answer.
+        int reporter = "system".equals(t.kind) ? 0 : App.getDatabase().getReporter(t.kind, t.id);
+        String outcome = null;
+        String reply = null;
+        if (reporter > 0) {
+            outcome = form(exchange, "outcome");
+            outcome = outcome == null ? null : outcome.trim();
+            if (outcome == null || !OUTCOMES.contains(outcome)) {
+                send(exchange, StatusCodes.BAD_REQUEST, "outcome is required for a player's report: one of " + String.join(", ", OUTCOMES));
+                return;
+            }
+            reply = form(exchange, "reply");
+            reply = reply == null || reply.isBlank() ? null : reply.trim();
+            if (reply != null && reply.length() > MAX_REPLY) {
+                send(exchange, StatusCodes.BAD_REQUEST, "The reply is longer than " + MAX_REPLY + " characters");
+                return;
+            }
+        }
+
+        if (!App.getDatabase().closeReport(t.kind, t.id, t.staff.getId(), resolution, outcome, reply)) {
             send(exchange, StatusCodes.NOT_FOUND, "Report not found");
             return;
         }
-        log(t, "closed", resolution);
+        log(t, "closed", resolution + (outcome == null ? "" : " [reporter told: " + outcome + (reply == null ? "" : ", \"" + reply + "\"") + "]"));
+
+        // Tell the reporter now if they have the canvas open; otherwise they get it on connect.
+        if (reporter > 0) {
+            User reporterUser = App.getUserManager().getByID(reporter);
+            if (reporterUser != null && !reporterUser.getConnections().isEmpty()) {
+                App.getDatabase().getReportFeedback(reporter, t.kind, t.id)
+                    .ifPresent(f -> App.getServer().send(reporterUser, new ServerReportFeedback(List.of(f))));
+            }
+        }
         updated(exchange, t);
+    }
+
+    /** The player dismissed the answer to one of their reports (or, without kind, all of them). */
+    public void seen(HttpServerExchange exchange) {
+        if (!exchange.getRequestMethod().equals(Methods.POST)) {
+            send(exchange, StatusCodes.METHOD_NOT_ALLOWED, "POST only");
+            return;
+        }
+        User user = exchange.getAttachment(AuthReader.USER);
+        if (user == null) {
+            send(exchange, StatusCodes.UNAUTHORIZED, "Not signed in");
+            return;
+        }
+        String kind = form(exchange, "kind");
+        Integer id = null;
+        if (kind != null && !kind.isBlank()) {
+            if (!"canvas".equals(kind) && !"chat".equals(kind)) {
+                send(exchange, StatusCodes.BAD_REQUEST, "kind must be canvas or chat");
+                return;
+            }
+            try {
+                id = Integer.parseInt(String.valueOf(form(exchange, "id")).trim());
+            } catch (NumberFormatException e) {
+                send(exchange, StatusCodes.BAD_REQUEST, "Bad id");
+                return;
+            }
+        } else {
+            kind = null;
+        }
+        int marked = App.getDatabase().markReportFeedbackSeen(user.getId(), kind, id);
+        if (marked > 0) App.getServer().send(user, new ServerReportFeedbackSeen(kind, id));
+        sendJson(exchange, Map.of("marked", marked));
     }
 
     public void reopen(HttpServerExchange exchange) {

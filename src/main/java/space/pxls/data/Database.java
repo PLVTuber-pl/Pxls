@@ -294,6 +294,20 @@ public class Database {
                 // so each verdict is added once per pair per day
                 "CREATE TABLE IF NOT EXISTS lockstep_pair_days (a INT NOT NULL, b INT NOT NULL, day DATE NOT NULL, verdict TEXT NOT NULL, PRIMARY KEY (a, b, day, verdict));")
                 .execute();
+            // PLVTuber: what the reporter is told when staff close a report. outcome is one of
+            // ReportsHandler.OUTCOMES (null for server reports and reports closed before this
+            // existed), reply an optional note written for the reporter, and reply_seen whether
+            // the reporter has dismissed the notice (true by default, so old reports stay quiet).
+            handle.createUpdate(
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS outcome TEXT;" +
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS reply TEXT;" +
+                "ALTER TABLE reports ADD COLUMN IF NOT EXISTS reply_seen BOOL NOT NULL DEFAULT true;" +
+                "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS outcome TEXT;" +
+                "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS reply TEXT;" +
+                "ALTER TABLE chat_reports ADD COLUMN IF NOT EXISTS reply_seen BOOL NOT NULL DEFAULT true;" +
+                "CREATE INDEX IF NOT EXISTS _reports_reply_unseen ON reports (who) WHERE NOT reply_seen;" +
+                "CREATE INDEX IF NOT EXISTS _chat_reports_reply_unseen ON chat_reports (initiator) WHERE NOT reply_seen;")
+                .execute();
             // PLVTuber: every chat message the word filter stopped (space.pxls.filter). Slur hits
             // within the strike window decide how long the automatic chat ban is.
             handle.createUpdate(
@@ -2683,11 +2697,13 @@ public class Database {
                 "         r.who AS reporter_id, r.reported AS reported_id, r.x, r.y, r.pixel_id," +
                 "         CAST(p.color AS INT) AS pixel_color, CAST(EXTRACT(EPOCH FROM p.time) AS BIGINT) AS pixel_time," +
                 "         p.most_recent AS pixel_current, r.message, CAST(NULL AS TEXT) AS chat_message," +
-                "         CAST(NULL AS BIGINT) AS chat_message_id, r.claimed_by, r.closed, r.closed_by, r.closed_at, r.resolution, r.ip_days" +
+                "         CAST(NULL AS BIGINT) AS chat_message_id, r.claimed_by, r.closed, r.closed_by, r.closed_at, r.resolution, r.ip_days," +
+                "         r.outcome, r.reply" +
                 "  FROM reports r LEFT JOIN pixels p ON r.pixel_id <> 0 AND p.id = r.pixel_id" +
                 "  UNION ALL" +
                 "  SELECT 'chat', c.id, c.time, c.initiator, c.target, NULL, NULL, NULL, NULL, NULL, NULL," +
-                "         c.report_message, m.content, c.cmid, c.claimed_by, c.closed, c.closed_by, c.closed_at, c.resolution, NULL" +
+                "         c.report_message, m.content, c.cmid, c.claimed_by, c.closed, c.closed_by, c.closed_at, c.resolution, NULL," +
+                "         c.outcome, c.reply" +
                 "  FROM chat_reports c LEFT JOIN chat_messages m ON m.id = c.cmid" +
                 ") all_reports WHERE closed = :closed ORDER BY time DESC NULLS LAST, id DESC LIMIT :limit")
                 .bind("closed", closed)
@@ -2729,30 +2745,97 @@ public class Database {
 
     /**
      * Closes a report with a note on what was done. An unclaimed report becomes claimed by
-     * whoever closes it.
+     * whoever closes it. {@code outcome} and {@code reply} are what the reporter is told
+     * (null for server reports); with an outcome the reporter gets a notice until they
+     * dismiss it.
      * @return Whether the report exists.
      */
-    public boolean closeReport(String kind, int id, int closer, String resolution) {
+    public boolean closeReport(String kind, int id, int closer, String resolution, String outcome, String reply) {
         return jdbi.withHandle(handle -> handle.createUpdate("UPDATE " + reportTable(kind) +
                 " SET closed = true, closed_by = :closer, closed_at = EXTRACT(EPOCH FROM NOW())," +
-                " resolution = :resolution, claimed_by = CASE WHEN claimed_by = 0 THEN :closer ELSE claimed_by END" +
+                " resolution = :resolution, outcome = :outcome, reply = :reply, reply_seen = :seen," +
+                " claimed_by = CASE WHEN claimed_by = 0 THEN :closer ELSE claimed_by END" +
                 " WHERE id = :id")
                 .bind("closer", closer)
                 .bind("resolution", resolution)
+                .bind("outcome", outcome)
+                .bind("reply", reply)
+                .bind("seen", outcome == null)
                 .bind("id", id)
                 .execute()) > 0;
     }
 
     /**
      * Opens a closed report again. The earlier note stays, so the history of what was
-     * tried is not lost.
+     * tried is not lost; the answer to the reporter is withdrawn until it is closed again.
      * @return Whether the report exists.
      */
     public boolean reopenReport(String kind, int id) {
         return jdbi.withHandle(handle -> handle.createUpdate("UPDATE " + reportTable(kind) +
-                " SET closed = false, closed_by = NULL, closed_at = NULL WHERE id = :id")
+                " SET closed = false, closed_by = NULL, closed_at = NULL, outcome = NULL, reply = NULL, reply_seen = true" +
+                " WHERE id = :id")
                 .bind("id", id)
                 .execute()) > 0;
+    }
+
+    /** Who filed a report: 0 for server reports or when the report does not exist. */
+    public int getReporter(String kind, int id) {
+        String column = "chat".equals(kind) ? "initiator" : "who";
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT " + column + " FROM " + reportTable(kind) + " WHERE id = :id")
+                .bind("id", id)
+                .mapTo(Integer.class)
+                .findOne()
+                .orElse(0));
+    }
+
+    private static final String REPORT_FEEDBACK_SQL =
+        "SELECT * FROM (" +
+        "  SELECT 'canvas' AS kind, r.id, r.time, r.x, r.y, CAST(NULL AS BIGINT) AS chat_message_id," +
+        "         CAST(NULL AS TEXT) AS chat_message, r.message, r.outcome, r.reply, r.closed_at, r.reply_seen" +
+        "  FROM reports r WHERE r.who = :uid AND r.who <> 0 AND r.closed AND r.outcome IS NOT NULL" +
+        "  UNION ALL" +
+        "  SELECT 'chat', c.id, c.time, NULL, NULL, c.cmid, m.content, c.report_message, c.outcome, c.reply, c.closed_at, c.reply_seen" +
+        "  FROM chat_reports c LEFT JOIN chat_messages m ON m.id = c.cmid" +
+        "  WHERE c.initiator = :uid AND c.closed AND c.outcome IS NOT NULL" +
+        ") answered";
+
+    /** Answers to the player's reports they have not dismissed yet, oldest first. */
+    public List<DBReportFeedback> getUnseenReportFeedback(int uid) {
+        return jdbi.withHandle(handle -> handle.createQuery(REPORT_FEEDBACK_SQL + " WHERE NOT reply_seen ORDER BY closed_at, id")
+                .bind("uid", uid)
+                .map(new DBReportFeedback.Mapper())
+                .list());
+    }
+
+    /** The answer to one report, if the player filed it and it has one. */
+    public Optional<DBReportFeedback> getReportFeedback(int uid, String kind, int id) {
+        return jdbi.withHandle(handle -> handle.createQuery(REPORT_FEEDBACK_SQL + " WHERE kind = :kind AND id = :id")
+                .bind("uid", uid)
+                .bind("kind", kind)
+                .bind("id", id)
+                .map(new DBReportFeedback.Mapper())
+                .findOne());
+    }
+
+    /**
+     * The player dismissed the answer to their report (kind null: all of them).
+     * @return How many answers were marked.
+     */
+    public int markReportFeedbackSeen(int uid, String kind, Integer id) {
+        return jdbi.withHandle(handle -> {
+            int marked = 0;
+            for (String table : List.of("reports", "chat_reports")) {
+                boolean chat = table.equals("chat_reports");
+                if (kind != null && chat != "chat".equals(kind)) continue;
+                var update = handle.createUpdate("UPDATE " + table + " SET reply_seen = true WHERE "
+                        + (chat ? "initiator" : "who") + " = :uid AND NOT reply_seen"
+                        + (kind == null ? "" : " AND id = :id"))
+                    .bind("uid", uid);
+                if (kind != null) update = update.bind("id", id);
+                marked += update.execute();
+            }
+            return marked;
+        });
     }
 
     /**

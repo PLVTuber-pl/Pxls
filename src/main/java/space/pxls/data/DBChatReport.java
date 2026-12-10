@@ -30,6 +30,11 @@ public class DBChatReport {
         this.closed = closed;
     }
 
+    /** PLVTuber: the answer to the reporter (see ReportsHandler.OUTCOMES). */
+    public String outcome;
+    public String reply;
+    public Integer closedAt;
+
     public String getReportedName() {
         if (App.getSnipMode()) return "-snip-";
         User u = App.getUserManager().getByID(target);
@@ -46,7 +51,7 @@ public class DBChatReport {
     public static class Mapper implements RowMapper<DBChatReport> {
         @Override
         public DBChatReport map(ResultSet rs, StatementContext ctx) throws SQLException {
-            return new DBChatReport(
+            var report = new DBChatReport(
                 rs.getInt("id"),
                 rs.getInt("time"),
                 rs.getInt("cmid"),
@@ -56,18 +61,27 @@ public class DBChatReport {
                 rs.getInt("claimed_by"),
                 rs.getBoolean("closed")
             );
+            report.outcome = rs.getString("outcome");
+            report.reply = rs.getString("reply");
+            int closedAt = rs.getInt("closed_at");
+            report.closedAt = rs.wasNull() ? null : closedAt;
+            return report;
         }
     }
 
     public ProfileReport toProfileReport() {
         return new ProfileReport(
+            id,
             null,
             null,
             cmid,
             getReportedName(),
             time,
             report_message,
-            closed
+            closed,
+            outcome,
+            reply,
+            closedAt
         );
     }
 }

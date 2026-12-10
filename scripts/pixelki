@@ -58,7 +58,10 @@ Chat
 Reports
   reports [--closed]                      list (open by default)
   report claim|release|reopen <kind:id>   kind = canvas, chat or system, e.g. canvas:12
-  report close <kind:id> <note…>
+  report close <kind:id> <note…> --outcome <action|none|dup> [--reply <text>]
+                                          note = staff only; the reporter is told the outcome
+                                          (action taken / no violation / already handled) and
+                                          --reply if given (canvas and chat reports)
 
 IP bans  (by the short IP code staff see; the real IP is never shown)
   ipbans [--all]                          active IP bans (--all: also lifted/expired)
@@ -109,7 +112,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all' || a === '--yes' || a === '--pixels') flags[a.slice(2)] = true;
-    else if (a === '--rollback' || a === '--purge' || a === '--by' || a === '--since' || a === '--limit') flags[a.slice(2)] = argv[++i];
+    else if (a === '--rollback' || a === '--purge' || a === '--by' || a === '--since' || a === '--limit' || a === '--outcome' || a === '--reply') flags[a.slice(2)] = argv[++i];
     else rest.push(a);
   }
   return { flags, rest };
@@ -173,6 +176,13 @@ function print(flags, data, human) {
   }
   human(data);
 }
+
+const OUTCOME_ALIASES = {
+  action: 'action', acted: 'action',
+  none: 'no_violation', no_violation: 'no_violation', ok: 'no_violation',
+  dup: 'duplicate', duplicate: 'duplicate'
+};
+const OUTCOME_LABELS = { action: 'action taken', no_violation: 'no violation', duplicate: 'already handled' };
 
 function target(spec) {
   const m = /^(canvas|chat|system):(\d+)$/.exec(spec || '');
@@ -423,6 +433,7 @@ const commands = {
         const text = r.chatMessage || r.message;
         if (text) console.log('      ' + String(text).replace(/\s+/g, ' ').slice(0, 200));
         if (r.resolution) console.log('      → ' + r.resolution);
+        if (r.outcome) console.log(`      ⇒ reporter told: ${OUTCOME_LABELS[r.outcome] || r.outcome}${r.reply ? `: "${r.reply}"` : ''}`);
       }
     });
   },
@@ -436,8 +447,15 @@ const commands = {
     else if (action === 'release') res = await call('POST', '/admin/reports/claim', { form: { ...t, release: 1 } });
     else if (action === 'reopen') res = await call('POST', '/admin/reports/reopen', { form: t });
     else if (action === 'close') {
-      if (!note.length) fail('Usage: pixelki report close <kind:id> <note…> (what was done)');
-      res = await call('POST', '/admin/reports/close', { form: { ...t, resolution: note.join(' ') } });
+      if (!note.length) fail('Usage: pixelki report close <kind:id> <note…> --outcome <action|none|dup> [--reply <text>]');
+      let outcome;
+      if (t.kind !== 'system') {
+        outcome = OUTCOME_ALIASES[String(flags.outcome || '').toLowerCase()];
+        if (!outcome) fail('A player\'s report needs --outcome: action (we acted), none (no violation) or dup (already handled). Add --reply "…" to write to the reporter.');
+      }
+      res = await call('POST', '/admin/reports/close', {
+        form: { ...t, resolution: note.join(' '), outcome, reply: t.kind !== 'system' ? flags.reply : undefined }
+      });
     } else fail(`Unknown report action "${action}" (claim, release, close, reopen).`);
     print(flags, res, d => console.log(`Report ${spec}: ${action} done. Open reports: ${d.openCount}.`));
   },
