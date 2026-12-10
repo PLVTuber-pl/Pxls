@@ -610,6 +610,28 @@ public class Database {
     }
 
     /**
+     * PLVTuber: every placement inside a rectangle, newest first (staff area history), including
+     * pixels that were painted over, undone or rolled back. {@code fromSeconds} of 0 means the
+     * whole history. Returns at most {@code limit + 1} rows so the caller can tell the list was cut.
+     * Uses the (x, y) index, so a small box stays cheap however long the canvas has run.
+     */
+    public List<DBAreaPixel> getAreaHistory(int x1, int y1, int x2, int y2, int fromSeconds, int limit) {
+        return jdbi.withHandle(handle -> {
+            var select = handle.select("SELECT p.id, p.x, p.y, p.color, p.time, COALESCE(p.who, 0) AS who,"
+                    + " u.username, p.most_recent, p.mod_action, p.rollback_action, p.undo_action, p.undone"
+                    + " FROM pixels p LEFT JOIN users u ON u.id = p.who"
+                    + " WHERE p.x BETWEEN :x1 AND :x2 AND p.y BETWEEN :y1 AND :y2"
+                    + (fromSeconds > 0 ? " AND p.time + :seconds * '1 SECOND'::INTERVAL > NOW()" : "")
+                    + " ORDER BY p.time DESC, p.id DESC LIMIT :limit")
+                .bind("x1", Math.min(x1, x2)).bind("x2", Math.max(x1, x2))
+                .bind("y1", Math.min(y1, y2)).bind("y2", Math.max(y1, y2))
+                .bind("limit", limit + 1);
+            if (fromSeconds > 0) select = select.bind("seconds", fromSeconds);
+            return select.map(new DBAreaPixel.Mapper()).list();
+        });
+    }
+
+    /**
      * PLVTuber: pixels to roll back inside a rectangle, with no ban involved (staff region rollback).
      * Picks the current pixels in the box placed within the last {@code fromSeconds}, by
      * {@code authors} when given (anyone otherwise), and walks each one back through its history
