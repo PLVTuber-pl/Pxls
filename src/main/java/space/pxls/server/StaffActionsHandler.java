@@ -5,6 +5,7 @@ import io.undertow.util.Methods;
 import io.undertow.util.StatusCodes;
 import io.undertow.websockets.core.WebSocketChannel;
 import space.pxls.App;
+import space.pxls.data.DBAreaPixel;
 import space.pxls.data.DBPixelPlacementFull;
 import space.pxls.data.DBRollbackPixel;
 import space.pxls.server.packets.socket.ServerAlert;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.List;
@@ -38,6 +40,9 @@ import static space.pxls.server.ApiTokensHandler.sendJson;
  *   POST /admin/rollbackRegion x1, y1, x2, y2, seconds, users?, reason, dry?   (board.rollback.region)
  *        puts a rectangle back the way it was before the last `seconds`, or before the
  *        listed players drew over it, without banning anyone; dry=1 only counts
+ *   GET  /admin/history x1, y1, x2, y2, seconds?, limit?   (board.history)
+ *        every placement in a rectangle, newest first, including painted-over, undone and
+ *        rolled-back pixels; seconds 0 or missing = the whole event
  */
 public class StaffActionsHandler {
     private static final int MAX_ALERT = 500;
@@ -156,6 +161,90 @@ public class StaffActionsHandler {
                 changed, byAuthor, escapeHtml4(reason.trim())));
         }
         sendJson(exchange, Map.of("dry", dry, "pixels", changed, "authors", byAuthor));
+    }
+
+    /** Biggest box one area history may cover (101x101, i.e. 50 pixels around a point). */
+    private static final int MAX_HISTORY_AREA = 101 * 101;
+    private static final int DEFAULT_HISTORY_LIMIT = 500;
+    private static final int MAX_HISTORY_LIMIT = 5000;
+
+    public void history(HttpServerExchange exchange) {
+        int x1, y1, x2, y2, seconds, limit;
+        try {
+            x1 = Integer.parseInt(query(exchange, "x1").trim());
+            y1 = Integer.parseInt(query(exchange, "y1").trim());
+            x2 = Integer.parseInt(query(exchange, "x2").trim());
+            y2 = Integer.parseInt(query(exchange, "y2").trim());
+            String s = query(exchange, "seconds");
+            seconds = s == null || s.isBlank() ? 0 : Integer.parseInt(s.trim());
+            String l = query(exchange, "limit");
+            limit = l == null || l.isBlank() ? DEFAULT_HISTORY_LIMIT : Integer.parseInt(l.trim());
+        } catch (NullPointerException | NumberFormatException e) {
+            send(exchange, StatusCodes.BAD_REQUEST, "x1, y1, x2 and y2 are required whole numbers (seconds and limit too, when given)");
+            return;
+        }
+        int w = App.getWidth(), h = App.getHeight();
+        if (Math.min(x1, x2) < 0 || Math.min(y1, y2) < 0 || Math.max(x1, x2) >= w || Math.max(y1, y2) >= h) {
+            send(exchange, StatusCodes.BAD_REQUEST, "The box must lie on the canvas (0-" + (w - 1) + ", 0-" + (h - 1) + ")");
+            return;
+        }
+        long area = (long) (Math.abs(x2 - x1) + 1) * (Math.abs(y2 - y1) + 1);
+        if (area > MAX_HISTORY_AREA) {
+            send(exchange, StatusCodes.BAD_REQUEST, "The box is " + area + " pixels; the limit is " + MAX_HISTORY_AREA);
+            return;
+        }
+        if (seconds < 0) {
+            send(exchange, StatusCodes.BAD_REQUEST, "seconds must be 0 (whole event) or more");
+            return;
+        }
+        if (limit < 1 || limit > MAX_HISTORY_LIMIT) {
+            send(exchange, StatusCodes.BAD_REQUEST, "limit must be between 1 and " + MAX_HISTORY_LIMIT);
+            return;
+        }
+
+        List<DBAreaPixel> rows = App.getDatabase().getAreaHistory(x1, y1, x2, y2, seconds, limit);
+        boolean truncated = rows.size() > limit;
+        if (truncated) rows = rows.subList(0, limit);
+
+        // Per author: placements in the list and how many of them are still on the canvas.
+        Map<String, int[]> perAuthor = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        List<Map<String, Object>> pixels = new ArrayList<>(rows.size());
+        for (DBAreaPixel p : rows) {
+            String name = p.username == null ? "<server>" : p.username;
+            int[] counts = perAuthor.computeIfAbsent(name, k -> new int[2]);
+            if (!p.rollbackAction && !p.undoAction) counts[0]++;
+            if (p.current) counts[1]++;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", p.id);
+            row.put("x", p.x);
+            row.put("y", p.y);
+            row.put("color", p.color);
+            row.put("time", p.time);
+            row.put("username", name);
+            row.put("current", p.current);
+            List<String> kind = new ArrayList<>();
+            if (p.modAction) kind.add("mod");
+            if (p.rollbackAction) kind.add("rollback");
+            if (p.undoAction) kind.add("undo");
+            if (p.undone) kind.add("undone");
+            row.put("flags", kind);
+            pixels.add(row);
+        }
+        List<Map<String, Object>> authors = new ArrayList<>();
+        perAuthor.entrySet().stream()
+            .sorted((a, b) -> Integer.compare(b.getValue()[0], a.getValue()[0]))
+            .forEach(e -> authors.add(Map.of("username", e.getKey(), "placed", e.getValue()[0], "current", e.getValue()[1])));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("x1", Math.min(x1, x2));
+        body.put("y1", Math.min(y1, y2));
+        body.put("x2", Math.max(x1, x2));
+        body.put("y2", Math.max(y1, y2));
+        body.put("seconds", seconds);
+        body.put("truncated", truncated);
+        body.put("authors", authors);
+        body.put("pixels", pixels);
+        sendJson(exchange, body);
     }
 
     public void roles(HttpServerExchange exchange) {
