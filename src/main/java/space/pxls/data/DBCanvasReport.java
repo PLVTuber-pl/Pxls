@@ -34,6 +34,11 @@ public class DBCanvasReport {
         this.message = message;
     }
 
+    /** PLVTuber: the answer to the reporter (see ReportsHandler.OUTCOMES). */
+    public String outcome;
+    public String reply;
+    public Integer closedAt;
+
     public String getReportedName() {
     	if (App.getSnipMode()) return "-snip-";
         User u = App.getUserManager().getByID(reported);
@@ -50,7 +55,7 @@ public class DBCanvasReport {
     public static class Mapper implements RowMapper<DBCanvasReport> {
         @Override
         public DBCanvasReport map(ResultSet rs, StatementContext ctx) throws SQLException {
-            return new DBCanvasReport(
+            var report = new DBCanvasReport(
                 rs.getInt("id"),
                 rs.getInt("who"),
                 rs.getInt("x"),
@@ -62,18 +67,27 @@ public class DBCanvasReport {
                 rs.getBoolean("closed"),
                 rs.getString("message")
             );
+            report.outcome = rs.getString("outcome");
+            report.reply = rs.getString("reply");
+            int closedAt = rs.getInt("closed_at");
+            report.closedAt = rs.wasNull() ? null : closedAt;
+            return report;
         }
     }
 
     public ProfileReport toProfileReport() {
         return new ProfileReport(
+            id,
             x,
             y,
             null,
             getReportedName(),
             time,
             message,
-            closed
+            closed,
+            outcome,
+            reply,
+            closedAt
         );
     }
 }

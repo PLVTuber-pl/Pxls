@@ -34,11 +34,15 @@ public class DBStaffReport {
     public final String resolution;
     /** Automatic reports: the most days a listed pair of accounts has shared an IP. */
     public final Integer ipDays;
+    /** What the reporter was told (see ReportsHandler.OUTCOMES), null if nothing. */
+    public final String outcome;
+    /** Note written for the reporter, null for the default text of the outcome. */
+    public final String reply;
 
     public DBStaffReport(String kind, int id, Integer time, int reporterId, int reportedId, Integer x, Integer y,
                          Integer pixelId, Integer pixelColor, Long pixelTime, Boolean pixelCurrent, String message,
                          String chatMessage, Long chatMessageId, int claimedBy, boolean closed, Integer closedBy,
-                         Integer closedAt, String resolution, Integer ipDays) {
+                         Integer closedAt, String resolution, Integer ipDays, String outcome, String reply) {
         this.kind = kind;
         this.id = id;
         this.time = time;
@@ -59,6 +63,8 @@ public class DBStaffReport {
         this.closedAt = closedAt;
         this.resolution = resolution;
         this.ipDays = ipDays;
+        this.outcome = outcome;
+        this.reply = reply;
     }
 
     public static class Mapper implements RowMapper<DBStaffReport> {
@@ -99,7 +105,9 @@ public class DBStaffReport {
                 intOrNull(rs, "closed_by"),
                 intOrNull(rs, "closed_at"),
                 rs.getString("resolution"),
-                intOrNull(rs, "ip_days")
+                intOrNull(rs, "ip_days"),
+                rs.getString("outcome"),
+                rs.getString("reply")
             );
         }
     }
