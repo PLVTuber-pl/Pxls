@@ -298,10 +298,20 @@ public final class ProtectionManager {
     void tickCondition() {
         boolean statusChanged = false;
         Instant now = Instant.now();
+        // While the canvas is closed (paused, not started) nobody can repair, so the lapse clock
+        // stands still: a low work starts its lapseAfter window again when placing reopens.
+        boolean open = App.getEventWindow() == null || App.getEventWindow().isOpen();
         for (Work w : works.values()) {
             measure(w);
             if (!w.active()) continue;
             boolean low = w.condition() < lapseBelow();
+            if (!open) {
+                if (low) {
+                    w.lowSince = now;
+                    ProtectionStore.setLowSince(w.row.id(), now);
+                }
+                continue;
+            }
             if (low && w.lowSince == null) {
                 w.lowSince = now;
                 ProtectionStore.setLowSince(w.row.id(), now);
