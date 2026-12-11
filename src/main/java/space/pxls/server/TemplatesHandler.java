@@ -154,7 +154,7 @@ public class TemplatesHandler {
     record FactionTemplateView(TemplateView template, String addedBy, long addedAt, boolean canRemove, boolean isProtected) {}
 
     record FactionList(int id, String name, String tag, int color, boolean canManage, int max,
-                       String protectedCode, List<FactionTemplateView> templates) {}
+                       String protectedCode, boolean protectedActive, List<FactionTemplateView> templates) {}
 
     private static List<FactionList> factionLists(User user) {
         List<FactionList> out = new ArrayList<>();
@@ -169,7 +169,8 @@ public class TemplatesHandler {
                 views.add(new FactionTemplateView(new TemplateView(t.get(), false), e.addedByName(), e.addedAt(),
                     manage || e.addedBy() == user.getId(), e.code().equals(protectedCode)));
             }
-            out.add(new FactionList(f.id, f.name, f.tag, f.color, manage, space.pxls.user.FactionTemplates.MAX_PER_FACTION, protectedCode, views));
+            out.add(new FactionList(f.id, f.name, f.tag, f.color, manage, space.pxls.user.FactionTemplates.MAX_PER_FACTION,
+                protectedCode, work != null && work.active(), views));
         }
         return out;
     }
