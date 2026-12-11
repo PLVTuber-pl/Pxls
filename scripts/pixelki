@@ -39,6 +39,9 @@ Players
   alert <nick> <message…>                 pop-up message to the player
 
 Bans  (durations: 30m, 2h, 1d, 7d; --rollback <duration> undoes their recent pixels)
+  A ban reason names exactly one rule: start it with a rule id (see "rules"), then the
+  details, e.g.  permaban nick canvas-3 drugie konto: nick2  →  "Zasada nr 3: Multikonta. Drugie konto: nick2"
+  rules                                   the rules a ban can be given for, with their ids
   ban <nick> <duration> <reason…> [--rollback <dur>]
   permaban <nick> <reason…> [--rollback <dur>]
   unban <nick> <reason…>                  also restores pixels a ban rolled back
@@ -73,7 +76,7 @@ Protected works  (one per faction; see docs/protected-works.md)
   protect lift-wait <faction>             let the faction change its work now
 
 Chat
-  chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]
+  chatban <nick> <duration|perma> <rule id> <details…> [--purge <n|all>] [--announce]
   unchatban <nick> <reason…>
   purge <nick> <reason…>                  delete all of their chat messages
   delete <message id> <reason…>           delete one chat message
@@ -89,7 +92,7 @@ Reports
 IP bans  (by the short IP code staff see; the real IP is never shown)
   ipbans [--all]                          active IP bans (--all: also lifted/expired)
   ipban accounts <code>                   player accounts that used the code
-  ipban add <code> <1d|7d|30d|forever> <reason…>
+  ipban add <code> <1d|7d|30d|forever> <rule id> <details…>
   ipban lift <ban id>                     accounts it caught stay banned: decide per account
 
 Roles  (administrators)
@@ -101,6 +104,32 @@ Add --json to print the raw answer.`;
 // ---- helpers ---------------------------------------------------------------------------
 
 class CliError extends Error {}
+
+/** The rules a ban reason must name (server BanRules, sent in /info). */
+async function banRules() {
+  const info = await call('GET', '/info');
+  return info.banRules || [];
+}
+
+/**
+ * "canvas-3 drugie konto: x" → "Zasada nr 3: Multikonta. drugie konto: x". A reason that does
+ * not start with a rule id is sent as typed; the server refuses it unless it starts with a rule.
+ */
+async function ruleReason(words) {
+  const first = (words[0] || '').toLowerCase();
+  if (!/^(canvas|chat)-\d+$/.test(first)) return words.join(' ');
+  const rule = (await banRules()).find(r => r.id === first);
+  if (!rule) fail(`No rule "${first}". See: pixelki rules`);
+  const details = words.slice(1).join(' ').trim();
+  return details ? `${rule.label}. ${details.charAt(0).toUpperCase()}${details.slice(1)}` : rule.label;
+}
+
+/** A refused ban: the server's own reason when it gave one (e.g. the reason names no rule). */
+function banError(e, nick) {
+  const m = /^(.*) \(HTTP 400\)$/.exec(e.message);
+  if (m && m[1] && m[1] !== 'Request failed') return new CliError(m[1]);
+  return new CliError(/HTTP 400/.test(e.message) ? `Cannot ban ${nick}: no such player, or they are staff.` : e.message);
+}
 
 function fail(message) {
   throw new CliError(message);
@@ -167,7 +196,12 @@ async function call(method, route, { query, form, json } = {}) {
   const type = res.headers.get('content-type') || '';
   const text = await res.text();
   if (!res.ok) {
-    const plain = type.includes('html') ? '' : text.trim();
+    let plain = type.includes('html') ? '' : text.trim();
+    // some staff endpoints answer {success, message, details}: show the details
+    try {
+      const j = JSON.parse(plain);
+      if (j && typeof j === 'object' && (j.details || j.message)) plain = String(j.details || j.message);
+    } catch (e) { /* plain text */ }
     if (res.status === 401) fail(plain || 'Token refused (invalid, revoked or expired). Run: pixelki login');
     if (res.status === 403) fail(plain || 'Not allowed: your roles do not include this action.');
     fail(`${plain || 'Request failed'} (HTTP ${res.status})`);
@@ -478,19 +512,28 @@ const commands = {
     });
   },
 
+  async rules(args, flags) {
+    const rules = await banRules();
+    print(flags, rules, () => {
+      for (const r of rules) console.log(`  ${r.id.padEnd(10)} ${r.label}${r.detailsRequired ? `  (details required: ${r.detailsHint})` : ''}`);
+    });
+  },
+
   async ban(args, flags) {
-    need(args, 3, 'ban <nick> <duration> <reason…> [--rollback <dur>]');
+    need(args, 3, 'ban <nick> <duration> <rule id> <details…> [--rollback <dur>]');
+    const reason = await ruleReason(args.slice(2));
     const res = await call('POST', '/admin/ban', {
-      form: { username: args[0], time: duration(args[1]), reason: args.slice(2).join(' '), rollback_time: flags.rollback ? duration(flags.rollback, 'rollback') : 0 }
-    }).catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `Cannot ban ${args[0]}: no such player, or they are staff.` : e.message); });
+      form: { username: args[0], time: duration(args[1]), reason, rollback_time: flags.rollback ? duration(flags.rollback, 'rollback') : 0 }
+    }).catch(e => { throw banError(e, args[0]); });
     print(flags, res, () => console.log(`Banned ${args[0]} for ${args[1]}.`));
   },
 
   async permaban(args, flags) {
-    need(args, 2, 'permaban <nick> <reason…> [--rollback <dur>]');
+    need(args, 2, 'permaban <nick> <rule id> <details…> [--rollback <dur>]');
+    const reason = await ruleReason(args.slice(1));
     const res = await call('POST', '/admin/permaban', {
-      form: { username: args[0], reason: args.slice(1).join(' '), rollback_time: flags.rollback ? duration(flags.rollback, 'rollback') : 0 }
-    }).catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `Cannot ban ${args[0]}: no such player, or they are staff.` : e.message); });
+      form: { username: args[0], reason, rollback_time: flags.rollback ? duration(flags.rollback, 'rollback') : 0 }
+    }).catch(e => { throw banError(e, args[0]); });
     print(flags, res, () => console.log(`Banned ${args[0]} permanently.`));
   },
 
@@ -507,7 +550,7 @@ const commands = {
     const purge = flags.purge === undefined ? 0 : (flags.purge === 'all' ? -1 : parseInt(flags.purge, 10));
     if (isNaN(purge)) fail('--purge takes a number or "all".');
     const res = await call('POST', '/admin/chatban', {
-      form: { who: args[0], type: perma ? 'perma' : 'temp', banLength: perma ? 0 : duration(args[1]), reason: args.slice(2).join(' '), removalAmount: purge, announce: !!flags.announce }
+      form: { who: args[0], type: perma ? 'perma' : 'temp', banLength: perma ? 0 : duration(args[1]), reason: await ruleReason(args.slice(2)), removalAmount: purge, announce: !!flags.announce }
     });
     print(flags, res, () => console.log(`Chat ban for ${args[0]}: ${perma ? 'permanent' : args[1]}.`));
   },
@@ -603,7 +646,7 @@ const commands = {
       need(rest, 3, 'ipban add <code> <1d|7d|30d|forever> <reason…>');
       const days = { '1': 1, '1d': 1, '7': 7, '7d': 7, '30': 30, '30d': 30, '0': 0, forever: 0 }[rest[1].toLowerCase()];
       if (days === undefined) fail('Length: 1d, 7d, 30d or forever (until lifted).');
-      const d = await call('POST', '/admin/ipbans/add', { form: { code: rest[0], days, reason: rest.slice(2).join(' ') } });
+      const d = await call('POST', '/admin/ipbans/add', { form: { code: rest[0], days, reason: await ruleReason(rest.slice(2)) } });
       return print(flags, d, x => console.log(`IP ban #${x.id} on ${rest[0]} (${days ? days + ' d' : 'until lifted'}). Accounts on it: ${x.accounts.join(', ')}`));
     }
     if (action === 'lift') {

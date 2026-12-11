@@ -511,6 +511,14 @@ public class WebHandler {
         return reason_str;
     }
 
+    /** PLVTuber: refuses a ban whose reason does not name exactly one rule (BanRules). */
+    private boolean refuseBadReason(HttpServerExchange exchange, String reason) {
+        var problem = space.pxls.user.BanRules.check(reason);
+        if (problem.isEmpty()) return false;
+        send(StatusCodes.BAD_REQUEST, exchange, problem.get());
+        return true;
+    }
+
     private int getRollbackTime(HttpServerExchange exchange) {
         FormData data = exchange.getAttachment(FormDataParser.FORM_DATA);
         FormData.FormValue rollback = data.getFirst("rollback_time");
@@ -530,6 +538,7 @@ public class WebHandler {
         User user = parseUserFromForm(exchange);
         User user_perform = exchange.getAttachment(AuthReader.USER);
         if (user != null && !user.hasPermission("user.ban")) {
+            if (refuseBadReason(exchange, getBanReason(exchange))) return;
             String time = "86400";
             FormData data = exchange.getAttachment(FormDataParser.FORM_DATA);
             FormData.FormValue time_form = data.getFirst("time");
@@ -574,6 +583,7 @@ public class WebHandler {
         User user = parseUserFromForm(exchange);
         User user_perform = exchange.getAttachment(AuthReader.USER);
         if (user != null && !user.hasPermission("user.permaban")) {
+            if (refuseBadReason(exchange, getBanReason(exchange))) return;
             user.ban(0, getBanReason(exchange), getRollbackTime(exchange), user_perform);
             exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/text");
             if (doLog(exchange)) {
@@ -589,6 +599,7 @@ public class WebHandler {
         User user = parseUserFromForm(exchange);
         User user_perform = exchange.getAttachment(AuthReader.USER);
         if (user != null && !user.hasPermission("user.shadowban")) {
+            if (refuseBadReason(exchange, getBanReason(exchange))) return;
             user.shadowBan(getBanReason(exchange), getRollbackTime(exchange), user_perform);
             exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/text");
             if (doLog(exchange)) {
@@ -761,6 +772,8 @@ public class WebHandler {
             sendForbidden(exchange, "Cannot purge during snip mode");
             return;
         }
+
+        if (!isUnban && refuseBadReason(exchange, reason)) return;
 
         Chatban chatban;
         if (isUnban) {
@@ -1813,7 +1826,7 @@ public class WebHandler {
         exchange.getResponseHeaders()
                 .put(Headers.CONTENT_TYPE, "application/json")
                 .put(HttpString.tryFromString("Access-Control-Allow-Origin"), "*");
-        exchange.getResponseSender().send(App.getGson().toJson(new ServerUsers(App.getServer().getNonIdledUsersCount())));
+        exchange.getResponseSender().send(App.getGson().toJson(new ServerUsers(App.getServer().getOnlineCount())));
     }
 
     public void whoami(HttpServerExchange exchange) {

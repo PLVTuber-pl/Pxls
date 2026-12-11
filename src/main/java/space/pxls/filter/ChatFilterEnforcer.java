@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit;
 public final class ChatFilterEnforcer {
     private ChatFilterEnforcer() {}
 
-    /** The rule players read in the info panel; mods use the same wording for manual bans. */
-    private static final String RULE = "Zasada nr 1: Nienawistne/obraźliwe wypowiedzi lub symbole";
+    /** The chat rule players read in the info panel (BanRules). */
+    private static final String RULE = space.pxls.user.BanRules.CHAT_CIVILITY.label();
 
     public static void onBlocked(User user, String message, WordFilter.ChatVerdict verdict, long nowMS, int replyingToId, boolean replyShouldMention) {
         var config = App.getConfig();
@@ -47,7 +47,7 @@ public final class ChatFilterEnforcer {
 
         String action;
         String outcome;
-        String reason = RULE + " (filtr czatu)";
+        String reason = RULE + ". Automatyczny ban z filtra czatu.";
         if (newAccount || earlier >= strikes.size()) {
             action = "perma";
             outcome = newAccount

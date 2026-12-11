@@ -39,6 +39,8 @@ import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
 public class PacketHandler {
     private UndertowServer server;
     private int numAllCons = 0;
+    // PLVTuber: open sockets without a signed-in player (guests watching), for the "Online" count
+    private final java.util.concurrent.atomic.AtomicInteger guestCons = new java.util.concurrent.atomic.AtomicInteger();
     private int previousUserCount = 0;
 
     public int getCooldown() {
@@ -111,8 +113,12 @@ public class PacketHandler {
 
             user.tickStack(false); // pop the whole pixel stack
             sendAvailablePixels(channel, user, "connect");
+        } else {
+            guestCons.incrementAndGet();
         }
         numAllCons++;
+        // PLVTuber: the page asks /users before its socket is open, so it would miss itself
+        server.send(channel, new ServerUsers(server.getOnlineCount()));
     }
 
     public void disconnect(WebSocketChannel channel, User user) {
@@ -120,6 +126,7 @@ public class PacketHandler {
             server.removeAuthedUser(user);
             cursors.remove(user);
         }
+        if (user == null) guestCons.updateAndGet(n -> Math.max(0, n - 1));
         numAllCons--;
     }
 
@@ -180,7 +187,8 @@ public class PacketHandler {
         if (!user.isBanned() && !user.isShadowBanned()) {
             App.getDatabase().insertAdminLog(user.getId(), String.format("shadowban %s with reason: self-shadowban via script; %s", user.getName(), obj.getReason()));
             int pixels = user.getPixelCount();
-            user.shadowBan(String.format("auto-ban via script; %s", obj.getReason()), 999*24*3600, user);
+            user.shadowBan(space.pxls.user.BanRules.reason(space.pxls.user.BanRules.CANVAS_BOTS,
+                    String.format("Automatyczny ban: strona wykryła skrypt (%s).", obj.getReason())), 999*24*3600, user);
             reportAutoBan(user, String.format(
                     "Automatyczny shadowban: strona wykryła bota (%s). Gracz tego nie widzi, jego piksele (%d) zostały cofnięte. Sprawdź, czy to nie pomyłka.",
                     clientReason(obj.getReason()), pixels));
@@ -191,7 +199,8 @@ public class PacketHandler {
         if (!user.isBanned() && !user.isShadowBanned()) {
             String app = obj.getReason();
             App.getDatabase().insertAdminLog(user.getId(), String.format("permaban %s with reason: auto-ban via script; %s", user.getName(), app));
-            user.ban(0, String.format("auto-ban via script; %s", app), 0, user);
+            user.ban(0, space.pxls.user.BanRules.reason(space.pxls.user.BanRules.CANVAS_BOTS,
+                    String.format("Automatyczny ban: strona wykryła skrypt (%s).", app)), 0, user);
             reportAutoBan(user, String.format(
                     "Automatyczny ban stały: strona wykryła bota (%s). Piksele (%d) zostały na płótnie. Sprawdź, czy to nie pomyłka, i zdecyduj o cofnięciu.",
                     clientReason(app), user.getPixelCount()));
@@ -633,8 +642,17 @@ public class PacketHandler {
         server.broadcastSeparateForStaff(redactedPacket, barePacket);
     }
 
+    public int getGuestConnections() {
+        return guestCons.get();
+    }
+
+    /**
+     * PLVTuber: "Online" shows who has the canvas open (signed-in players once each, plus guest
+     * tabs). It used to show the non-idle count (placed a pixel in the last userIdleTimeout), which
+     * fell to 0 while the canvas was paused; that count still drives the cooldown.
+     */
     public void updateUserData() {
-        int userCount = App.getServer().getNonIdledUsersCount();
+        int userCount = App.getServer().getOnlineCount();
         if (previousUserCount != userCount) {
             previousUserCount = userCount;
             server.broadcast(new ServerUsers(userCount));

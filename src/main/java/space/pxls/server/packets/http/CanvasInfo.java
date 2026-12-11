@@ -9,6 +9,8 @@ public class CanvasInfo {
     public String canvasCode;
     /** When placing is open (PLVTuber Pixelki event window); set after construction. */
     public space.pxls.event.EventWindow.Info event;
+    /** PLVTuber: the rules a ban reason must name (BanRules), for the ban dialogs. */
+    public java.util.List<space.pxls.user.BanRules.Rule> banRules = space.pxls.user.BanRules.list();
     public Integer width;
     public Integer height;
     public List<Color> palette;

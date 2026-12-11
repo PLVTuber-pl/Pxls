@@ -101,6 +101,11 @@ public class IpBansHandler {
             send(exchange, StatusCodes.BAD_REQUEST, "A reason is required");
             return;
         }
+        var problem = space.pxls.user.BanRules.check(reason);
+        if (problem.isPresent()) {
+            send(exchange, StatusCodes.BAD_REQUEST, problem.get());
+            return;
+        }
         if (reason.length() > MAX_REASON) reason = reason.substring(0, MAX_REASON);
         List<String> accounts = playerAccounts(code);
         if (accounts.isEmpty()) {
