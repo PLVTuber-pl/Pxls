@@ -65,6 +65,39 @@ public final class FactionRoster {
             .bind("fid", fid).bind("uid", uid).mapTo(String.class).findOne());
     }
 
+    /**
+     * PLVTuber: one faction per player. The faction the player is in other than exceptFid (null:
+     * any), so a join request, an acceptance or a new faction can be refused with its name.
+     */
+    public static Optional<space.pxls.data.DBFaction> otherFaction(int uid, Integer exceptFid) {
+        return App.getDatabase().getFactionsForUID(uid).stream()
+            .filter(f -> exceptFid == null || f.id != exceptFid)
+            .findFirst();
+    }
+
+    /** "Należysz już do frakcji [TAG] Nazwa…" for the player themselves. */
+    public static String alreadyInMessage(space.pxls.data.DBFaction f) {
+        return String.format("Należysz już do frakcji [%s] %s. Jedna osoba może być tylko w jednej frakcji, więc najpierw ją opuść.", f.tag, f.name);
+    }
+
+    /** When a request is accepted, the player's other waiting requests end. */
+    public static void cancelOtherRequests(int uid, int acceptedFid) {
+        jdbi().useHandle(h -> h.createUpdate(
+                "UPDATE faction_join_request SET status = 'cancelled', decided_at = NOW() WHERE uid = :uid AND fid <> :fid AND status = 'pending'")
+            .bind("uid", uid).bind("fid", acceptedFid).execute());
+    }
+
+    /** Players in more than one faction (from before the one-faction rule), for staff. */
+    public record MultiMember(int uid, String username, List<Integer> factions) {}
+
+    public static List<MultiMember> multiMembers() {
+        return jdbi().withHandle(h -> h.select(
+                "SELECT m.uid, u.username, array_agg(m.fid ORDER BY m.fid) FROM faction_membership m JOIN users u ON u.id = m.uid" +
+                " GROUP BY m.uid, u.username HAVING COUNT(*) > 1 ORDER BY u.username")
+            .map((rs, ctx) -> new MultiMember(rs.getInt(1), rs.getString(2), java.util.Arrays.asList((Integer[]) rs.getArray(3).getArray())))
+            .list());
+    }
+
     public static boolean canManage(int fid, int uid) {
         return roleOf(fid, uid).map(r -> r.equals(OWNER) || r.equals(OFFICER)).orElse(false);
     }

@@ -106,6 +106,9 @@ public class WebHandler {
                             sendBadRequest(exchange, "Invalid/Disallowed Name");
                         } else if (App.getDatabase().getOwnedFactionCountForUID(user.getId()) >= App.getConfig().getInt("factions.maxOwned")) {
                             sendBadRequest(exchange, String.format("You've reached the maximum number of owned factions (%d).", App.getConfig().getInt("factions.maxOwned")));
+                        } else if (FactionRoster.otherFaction(user.getId(), null).isPresent()) {
+                            // PLVTuber: one faction per player
+                            sendBadRequest(exchange, FactionRoster.alreadyInMessage(FactionRoster.otherFaction(user.getId(), null).get()));
                         } else if (App.getConfig().getInt("factions.minPixelsToCreate") > user.getAllTimePixelCount()) {
                             sendForbidden(exchange, String.format("You do not meet the minimum all-time pixel requirements to create a faction. The current minimum is %d.", App.getConfig().getInt("factions.minPixelsToCreate")));
                         } else {
@@ -165,6 +168,9 @@ public class WebHandler {
                                 // PLVTuber: joining is a request the owner or an officer accepts
                                 if (faction.getOwner() == user.getId() || faction.fetchMembers().stream().anyMatch(fUser -> fUser.getId() == user.getId())) { // attempt to short-circuit the left-hand if we own the place
                                     sendBadRequest(exchange, "Już należysz do tej frakcji.");
+                                } else if (FactionRoster.otherFaction(user.getId(), fid).isPresent()) {
+                                    // PLVTuber: one faction per player
+                                    sendBadRequest(exchange, FactionRoster.alreadyInMessage(FactionRoster.otherFaction(user.getId(), fid).get()));
                                 } else if (faction.fetchBans().stream().anyMatch(fUser -> fUser.getId() == user.getId())) {
                                     sendBadRequest(exchange, "Masz bana w tej frakcji. Skontaktuj się z jej właścicielem.");
                                 } else if (FactionRoster.find(fid, user.getId()).map(r -> r.status().equals("pending")).orElse(false)) {
@@ -1654,7 +1660,15 @@ public class WebHandler {
                 sendBadRequest(exchange, "Ten gracz ma bana w frakcji. Najpierw go odbanuj.");
                 return;
             }
+            var other = FactionRoster.otherFaction(applicant.getId(), faction.getId());
+            if (other.isPresent()) {
+                // PLVTuber: one faction per player; the request ends, they may ask again after leaving
+                FactionRoster.decide(faction.getId(), applicant.getId(), "cancelled", user.getId());
+                sendBadRequest(exchange, String.format("%s należy już do frakcji [%s]. Jedna osoba może być tylko w jednej frakcji, więc prośba wygasła.", applicant.getName(), other.get().tag));
+                return;
+            }
             FactionManager.getInstance().joinFaction(faction.getId(), applicant.getId());
+            FactionRoster.cancelOtherRequests(applicant.getId(), faction.getId());
             applicant.setDisplayedFactionMaybe(faction.getId());
             FactionRoster.decide(faction.getId(), applicant.getId(), "accepted", user.getId());
             alertIfOnline(applicant.getId(), String.format("Frakcja %s przyjęła Cię do siebie.", faction.getName()));

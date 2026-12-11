@@ -74,6 +74,9 @@ Protected works  (one per faction; see docs/protected-works.md)
   protect note <id> <note…>               staff note on a work
   protect reactivate <id>                 a lapsed work back on
   protect lift-wait <faction>             let the faction change its work now
+  protect multi                           players in more than one faction (one faction per
+                                          player since 2026-12-11)
+  protect leave <nick> <faction>          take a player out of a faction (not its owner)
 
 Chat
   chatban <nick> <duration|perma> <rule id> <details…> [--purge <n|all>] [--announce]
@@ -492,7 +495,19 @@ const commands = {
       await call('POST', '/admin/protection/liftWait', { json: { faction: args[1] } });
       return console.log('The faction may change its protected work now.');
     }
-    fail('protect [list | assign | remove | note | reactivate | lift-wait]');
+    if (sub === 'multi') {
+      const res = await call('GET', '/admin/protection/multi');
+      return print(flags, res, d => {
+        if (!d.length) return console.log('Nobody is in more than one faction.');
+        for (const m of d) console.log(`  ${m.user.padEnd(24)} ${m.factions.map(f => `[${f.tag}]${f.owner ? ' (owner)' : ''}`).join(', ')}`);
+      });
+    }
+    if (sub === 'leave') {
+      need(args, 3, 'protect leave <nick> <faction>');
+      await call('POST', '/admin/protection/leave', { json: { user: args[1], faction: args[2] } });
+      return console.log(`${args[1]} is no longer in faction ${args[2]}.`);
+    }
+    fail('protect [list | assign | remove | note | reactivate | lift-wait | multi | leave]');
   },
 
   async refused(args, flags) {

@@ -171,6 +171,9 @@ public class UndertowServer {
             .postPermGated("/admin/protection/note", "protection.manage", new JsonReader(protection::adminNote))
             .postPermGated("/admin/protection/liftWait", "protection.manage", new JsonReader(protection::adminLiftWait))
             .postPermGated("/admin/protection/reactivate", "protection.manage", new JsonReader(protection::adminReactivate))
+            // PLVTuber: one faction per player, cleanup of older double memberships
+            .getPermGated("/admin/protection/multi", "protection.manage", new DisableCacheHandler(protection::adminMulti))
+            .postPermGated("/admin/protection/leave", "protection.manage", new JsonReader(protection::adminLeave))
             .setFallbackHandler(pathHandler);
         //EncodingHandler encoder = new EncodingHandler(mainHandler, new ContentEncodingRepository().addEncodingHandler("gzip", new GzipEncodingProvider(), 50, Predicates.parse("max-content-size(1024)")));
 

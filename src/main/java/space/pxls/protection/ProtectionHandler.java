@@ -368,6 +368,49 @@ public class ProtectionHandler {
         }
     }
 
+    /**
+     * PLVTuber one-faction rule, for the players who were in several factions before it:
+     *   GET  /admin/protection/multi   who is in more than one faction
+     *   POST /admin/protection/leave   {user, faction}: takes the player out of that faction
+     */
+    public void adminMulti(HttpServerExchange exchange) {
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (space.pxls.user.FactionRoster.MultiMember m : space.pxls.user.FactionRoster.multiMembers()) {
+            List<Map<String, Object>> fs = new java.util.ArrayList<>();
+            for (int fid : m.factions()) {
+                FactionManager.getInstance().getByID(fid).ifPresent(f -> fs.add(Map.of(
+                    "id", f.getId(), "tag", f.getTag(), "name", f.getName(), "owner", f.getOwner() == m.uid())));
+            }
+            out.add(Map.of("user", m.username(), "uid", m.uid(), "factions", fs));
+        }
+        json(exchange, StatusCodes.OK, out);
+    }
+
+    public void adminLeave(HttpServerExchange exchange) {
+        User staff = exchange.getAttachment(AuthReader.USER);
+        JsonObject body = jsonBody(exchange);
+        Faction f = factionByRef(body == null ? null : string(body, "faction"));
+        User player = body == null || string(body, "user") == null ? null : App.getUserManager().getByName(string(body, "user"));
+        if (f == null || player == null) {
+            send(exchange, StatusCodes.NOT_FOUND, "Nie ma takiej frakcji albo gracza.");
+            return;
+        }
+        if (f.getOwner() == player.getId()) {
+            send(exchange, StatusCodes.BAD_REQUEST, "To właściciel tej frakcji. Najpierw przekaż frakcję komuś innemu.");
+            return;
+        }
+        if (space.pxls.user.FactionRoster.roleOf(f.getId(), player.getId()).isEmpty()) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Ten gracz nie należy do tej frakcji.");
+            return;
+        }
+        FactionManager.getInstance().leaveFaction(f.getId(), player.getId());
+        if (player.getDisplayedFaction().map(df -> df.getId() == f.getId()).orElse(false)) {
+            player.setDisplayedFaction(null, false, true);
+        }
+        App.getDatabase().insertAdminLog(staff.getId(), String.format("Took %s out of faction [%s] %d (one faction per player)", player.getName(), f.getTag(), f.getId()));
+        json(exchange, StatusCodes.OK, Map.of("ok", true));
+    }
+
     /** Staff overview: every current work with notes, change waits and the last day's damage count. */
     public void adminList(HttpServerExchange exchange) {
         ProtectionManager pm = ProtectionManager.get();
