@@ -152,6 +152,7 @@ public class UndertowServer {
             .getPermGated("/templates/{code}", "board.info", new DisableCacheHandler(templatesHandler::get))
             .getPermGated("/templates/{code}/image", "board.info", templatesHandler::image)
             .postPermGated("/templates", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::create), "http:shareTemplate", (int) App.getConfig().getDuration("server.limits.shareTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.shareTemplate.count")))
+            .postPermGated("/templates/snapshot", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::snapshot), "http:shareTemplate", (int) App.getConfig().getDuration("server.limits.shareTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.shareTemplate.count")))
             .postPermGated("/templates/{code}/move", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::move), "http:moveTemplate", (int) App.getConfig().getDuration("server.limits.moveTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.moveTemplate.count")))
             .postPermGated("/templates/{code}/delete", "templates.share", templatesHandler::delete)
             // PLVTuber: a faction's template list (members add, the adder/owner/officers remove)

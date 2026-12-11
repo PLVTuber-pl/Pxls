@@ -444,6 +444,11 @@ public class Database {
             // address), so a link shows the template the way they see it.
             handle.createUpdate("ALTER TABLE public_templates ADD COLUMN IF NOT EXISTS style TEXT;")
                 .execute();
+            // PLVTuber: made by the server from the canvas ("Utwórz szablon z zaznaczenia"), not
+            // uploaded. Such a template proves nothing about who designed the art, so protecting
+            // it needs the faction's members to have painted most of it (ProtectionManager).
+            handle.createUpdate("ALTER TABLE public_templates ADD COLUMN IF NOT EXISTS from_canvas BOOLEAN NOT NULL DEFAULT FALSE;")
+                .execute();
         });
     }
 
@@ -3161,6 +3166,8 @@ public class Database {
         public final int width;
         public final String convertMode;
         public final String style;
+        /** made from the canvas by the server (snapshot), not an uploaded image */
+        public final boolean fromCanvas;
         public final String status;
         public final String reason;
         public final String reviewedBy;
@@ -3181,6 +3188,7 @@ public class Database {
             this.width = rs.getInt("width");
             this.convertMode = rs.getString("convert_mode");
             this.style = rs.getString("style");
+            this.fromCanvas = rs.getBoolean("from_canvas");
             this.status = rs.getString("status");
             this.reason = rs.getString("reason");
             this.reviewedBy = rs.getString("reviewed_by_name");
@@ -3192,7 +3200,7 @@ public class Database {
 
     private static final String PUBLIC_TEMPLATE_COLUMNS =
         "t.id, t.code, t.uid, u.username AS author," +
-        " t.title, t.image_w, t.image_h, t.x, t.y, t.width, t.convert_mode, t.style, t.status, t.reason," +
+        " t.title, t.image_w, t.image_h, t.x, t.y, t.width, t.convert_mode, t.style, t.from_canvas, t.status, t.reason," +
         " ru.username AS reviewed_by_name," +
         " COALESCE(EXTRACT(EPOCH FROM t.reviewed_at), 0)::BIGINT AS reviewed_s," +
         " COALESCE(EXTRACT(EPOCH FROM t.created_at), 0)::BIGINT AS created_s," +
@@ -3261,10 +3269,17 @@ public class Database {
     /** @return the new template's id (its link works at once) */
     public int createPublicTemplate(String code, int uid, String title, byte[] png, int imageW, int imageH,
                                     int x, int y, int width, String convertMode, String style) {
+        return createPublicTemplate(code, uid, title, png, imageW, imageH, x, y, width, convertMode, style, false);
+    }
+
+    /** @param fromCanvas the server made the image from the canvas (a snapshot) */
+    public int createPublicTemplate(String code, int uid, String title, byte[] png, int imageW, int imageH,
+                                    int x, int y, int width, String convertMode, String style, boolean fromCanvas) {
         return jdbi.withHandle(handle -> handle.createQuery(
-                "INSERT INTO public_templates (code, uid, title, image, image_w, image_h, x, y, width, convert_mode, style)" +
-                " VALUES (:code, :uid, :title, :image, :iw, :ih, :x, :y, :width, :convert, :style) RETURNING id")
+                "INSERT INTO public_templates (code, uid, title, image, image_w, image_h, x, y, width, convert_mode, style, from_canvas)" +
+                " VALUES (:code, :uid, :title, :image, :iw, :ih, :x, :y, :width, :convert, :style, :fromCanvas) RETURNING id")
             .bind("style", style)
+            .bind("fromCanvas", fromCanvas)
             .bind("code", code)
             .bind("uid", uid)
             .bind("title", title)

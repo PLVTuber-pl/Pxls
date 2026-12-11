@@ -48,6 +48,8 @@ import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
  *   GET  /templates/{code}/image        its PNG                                   (board.info)
  *   POST /templates                     share: JSON title, image (PNG data URL),
  *                                       x, y, width, convertMode, style           (templates.share)
+ *   POST /templates/snapshot            from the canvas: JSON x1, y1, x2, y2,
+ *                                       title, style (the server reads the board) (templates.share)
  *   POST /templates/{code}/move         author: JSON x, y, width, style           (templates.share)
  *   POST /templates/{code}/delete       author: remove the link                   (templates.share)
  *
@@ -88,6 +90,7 @@ public class TemplatesHandler {
         final int imageHeight;
         final String convertMode;
         final String style;
+        final boolean fromCanvas;
         final String image;
         final String status;
         final String reason;
@@ -107,6 +110,7 @@ public class TemplatesHandler {
             this.imageHeight = t.imageHeight;
             this.convertMode = t.convertMode;
             this.style = t.style;
+            this.fromCanvas = t.fromCanvas;
             // The image never changes for an id (a new image is a new link).
             this.image = "/templates/" + t.code + "/image";
             this.status = t.status;
@@ -136,7 +140,8 @@ public class TemplatesHandler {
             "links", maxLinks(),
             "titleLength", MAX_TITLE,
             "imageSide", MAX_IMAGE_SIDE,
-            "imageBytes", MAX_IMAGE_BYTES));
+            "imageBytes", MAX_IMAGE_BYTES,
+            "snapshotSide", snapshotMaxSide()));
         List<TemplateView> mine = new ArrayList<>();
         if (user != null) {
             for (Database.PublicTemplate t : App.getDatabase().listPublicTemplatesOf(user.getId())) {
@@ -269,35 +274,9 @@ public class TemplatesHandler {
 
     public void create(HttpServerExchange exchange) {
         User user = exchange.getAttachment(AuthReader.USER);
-        if (user == null) {
-            send(exchange, StatusCodes.UNAUTHORIZED, "Zaloguj się, żeby udostępnić szablon.");
-            return;
-        }
-        if (user.isBanned()) {
-            send(exchange, StatusCodes.FORBIDDEN, "Zablokowane konto nie może udostępniać szablonów.");
-            return;
-        }
         JsonObject body = jsonBody(exchange);
-        if (body == null) {
-            send(exchange, StatusCodes.BAD_REQUEST, "Brak danych szablonu.");
-            return;
-        }
-        int minPixels = App.getConfig().hasPath("templates.minPixels") ? App.getConfig().getInt("templates.minPixels") : 0;
-        if (user.getAllTimePixelCount() < minPixels) {
-            send(exchange, StatusCodes.FORBIDDEN, "Szablony można udostępniać po postawieniu " + minPixels + " pikseli.");
-            return;
-        }
-        if (App.getDatabase().countActivePublicTemplatesOf(user.getId()) >= maxLinks()) {
-            send(exchange, StatusCodes.TOO_MANY_REQUESTS, "Osiągnięto limit linków do szablonów (" + maxLinks() + "). Usuń stary link w panelu Szablony, żeby dodać nowy.");
-            return;
-        }
-
-        String title = cleanText(string(body, "title"), MAX_TITLE);
-        if (title.isEmpty()) title = DEFAULT_TITLE;
-        if (!textAllowed(title)) {
-            send(exchange, StatusCodes.BAD_REQUEST, "Ta nazwa szablonu jest niedozwolona. Zmień ją w ustawieniach szablonu.");
-            return;
-        }
+        String title = sharerTitle(exchange, user, body, "Zmień ją w ustawieniach szablonu.");
+        if (title == null) return;
 
         String convertMode = string(body, "convertMode");
         if (convertMode == null || !CONVERT_MODES.contains(convertMode)) convertMode = "unconverted";
@@ -319,6 +298,109 @@ public class TemplatesHandler {
         int id = App.getDatabase().createPublicTemplate(newCode(), user.getId(), title, image.png,
             image.width, image.height, place.x, place.y, place.width, convertMode, style(body));
         sendJson(exchange, StatusCodes.OK, new TemplateView(App.getDatabase().getPublicTemplate(id).orElseThrow(), true));
+    }
+
+    /**
+     * What sharing and snapshots both check first: signed in, not banned, enough pixels, a free
+     * link, an allowed name. Sends the refusal and returns null, or returns the cleaned title.
+     */
+    private static String sharerTitle(HttpServerExchange exchange, User user, JsonObject body, String renameHint) {
+        if (user == null) {
+            send(exchange, StatusCodes.UNAUTHORIZED, "Zaloguj się, żeby udostępnić szablon.");
+            return null;
+        }
+        if (user.isBanned()) {
+            send(exchange, StatusCodes.FORBIDDEN, "Zablokowane konto nie może udostępniać szablonów.");
+            return null;
+        }
+        if (body == null) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Brak danych szablonu.");
+            return null;
+        }
+        int minPixels = App.getConfig().hasPath("templates.minPixels") ? App.getConfig().getInt("templates.minPixels") : 0;
+        if (user.getAllTimePixelCount() < minPixels) {
+            send(exchange, StatusCodes.FORBIDDEN, "Szablony można udostępniać po postawieniu " + minPixels + " pikseli.");
+            return null;
+        }
+        if (App.getDatabase().countActivePublicTemplatesOf(user.getId()) >= maxLinks()) {
+            send(exchange, StatusCodes.TOO_MANY_REQUESTS, "Osiągnięto limit linków do szablonów (" + maxLinks() + "). Usuń stary link w panelu Szablony, żeby dodać nowy.");
+            return null;
+        }
+        String title = cleanText(string(body, "title"), MAX_TITLE);
+        if (title.isEmpty()) title = DEFAULT_TITLE;
+        if (!textAllowed(title)) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Ta nazwa szablonu jest niedozwolona. " + renameHint);
+            return null;
+        }
+        return title;
+    }
+
+    /**
+     * PLVTuber: "Utwórz szablon z zaznaczenia". The server reads the box from the board itself
+     * (only pixels players placed; the background and starting art become transparent, empty
+     * edges are cut off), so the image is exactly what is painted there, at one image pixel per
+     * canvas pixel, in palette colours. The template is
+     * marked from_canvas: protecting it needs the faction's members to have painted most of it.
+     */
+    public void snapshot(HttpServerExchange exchange) {
+        User user = exchange.getAttachment(AuthReader.USER);
+        JsonObject body = jsonBody(exchange);
+        String title = sharerTitle(exchange, user, body, "Wpisz inną.");
+        if (title == null) return;
+        Integer x1 = integer(body, "x1"), y1 = integer(body, "y1"), x2 = integer(body, "x2"), y2 = integer(body, "y2");
+        if (x1 == null || y1 == null || x2 == null || y2 == null) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Zaznacz obszar na płótnie.");
+            return;
+        }
+        // whatever lies outside the canvas is simply not part of the box
+        int left = Math.max(0, Math.min(x1, x2)), top = Math.max(0, Math.min(y1, y2));
+        int right = Math.min(App.getWidth() - 1, Math.max(x1, x2)), bottom = Math.min(App.getHeight() - 1, Math.max(y1, y2));
+        if (left > right || top > bottom) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Zaznaczenie leży poza płótnem.");
+            return;
+        }
+        int maxSide = snapshotMaxSide();
+        if (right - left + 1 > maxSide || bottom - top + 1 > maxSide) {
+            send(exchange, StatusCodes.BAD_REQUEST, String.format("Zaznaczenie może mieć najwyżej %d×%d pikseli.", maxSide, maxSide));
+            return;
+        }
+        space.pxls.protection.ReferenceBuilder.Reference ref = space.pxls.protection.ReferenceBuilder.paintedOnCanvas(left, top, right, bottom);
+        if (ref.count() == 0) {
+            send(exchange, StatusCodes.BAD_REQUEST, "W zaznaczeniu nie ma żadnych pikseli postawionych przez graczy.");
+            return;
+        }
+        byte[] png;
+        try {
+            png = canvasPng(ref);
+        } catch (IOException e) {
+            send(exchange, StatusCodes.INTERNAL_SERVER_ERROR, "Nie udało się zapisać obrazka.");
+            return;
+        }
+        int id = App.getDatabase().createPublicTemplate(newCode(), user.getId(), title, png,
+            ref.width(), ref.height(), ref.x(), ref.y(), -1, "unconverted", style(body), true);
+        App.getLogger().info("Templates: {} made a template from the canvas, {}x{} at {},{}", user.getName(), ref.width(), ref.height(), ref.x(), ref.y());
+        sendJson(exchange, StatusCodes.OK, new TemplateView(App.getDatabase().getPublicTemplate(id).orElseThrow(), true));
+    }
+
+    /** One image pixel per cell, in the palette's colours; cells outside the work are transparent. */
+    private static byte[] canvasPng(space.pxls.protection.ReferenceBuilder.Reference ref) throws IOException {
+        List<space.pxls.palette.Color> palette = App.getPalette().getColors();
+        int[] argb = new int[palette.size()];
+        for (int i = 0; i < argb.length; i++) argb[i] = 0xFF000000 | Integer.parseInt(palette.get(i).getValue(), 16);
+        BufferedImage img = new BufferedImage(ref.width(), ref.height(), BufferedImage.TYPE_INT_ARGB);
+        for (int cy = 0; cy < ref.height(); cy++) {
+            for (int cx = 0; cx < ref.width(); cx++) {
+                int c = ref.cells()[cy * ref.width() + cx] & 0xFF;
+                img.setRGB(cx, cy, c < argb.length ? argb[c] : 0);
+            }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (!ImageIO.write(img, "png", out)) throw new IOException("no png writer");
+        return out.toByteArray();
+    }
+
+    private static int snapshotMaxSide() {
+        return App.getConfig().hasPath("templates.snapshotMaxSide") ? App.getConfig().getInt("templates.snapshotMaxSide") : 500;
     }
 
     public void move(HttpServerExchange exchange) {

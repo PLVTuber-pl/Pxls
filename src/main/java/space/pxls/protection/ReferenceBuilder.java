@@ -162,6 +162,26 @@ public final class ReferenceBuilder {
         return trim(new Reference(x, y, w, h, cells));
     }
 
+    /**
+     * The painted part of the canvas in a box: cells whose current pixel a player placed. The
+     * board's background colour and the starting art (default_board.dat) are left out, so a
+     * template made from a selection holds only what people painted there.
+     */
+    public static Reference paintedOnCanvas(int x1, int y1, int x2, int y2) {
+        int x = Math.min(x1, x2), y = Math.min(y1, y2);
+        int w = Math.abs(x2 - x1) + 1, h = Math.abs(y2 - y1) + 1;
+        int[] authors = ProtectionStore.currentAuthors(x, y, w, h);
+        byte[] cells = new byte[w * h];
+        for (int cy = 0; cy < h; cy++) {
+            for (int cx = 0; cx < w; cx++) {
+                int c = App.getPixel(x + cx, y + cy) & 0xFF;
+                boolean keep = c != NONE && authors[cy * w + cx] > 0;
+                cells[cy * w + cx] = (byte) (keep ? c : NONE);
+            }
+        }
+        return trim(new Reference(x, y, w, h, cells));
+    }
+
     /** Drops empty rows/columns at the edges and the part that lies outside the canvas. */
     public static Reference trim(Reference r) {
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, maxX = -1, maxY = -1;

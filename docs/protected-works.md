@@ -235,3 +235,29 @@ on other active works become "not part" and the rest is protected, so a work can
 around another. Authorship (older-copy check) is judged on the whole template, "finished" and
 the lapse condition on what is left. The overlap refusal message points to the option. Tested
 locally: 2,091-pixel template around a 441-pixel work, 441 cut, 1,650 protected.
+
+## Templates made from the canvas (added 2026-12-11)
+
+For art painted without a template. Templates panel → "Utwórz szablon z zaznaczenia": the player
+taps two opposite corners on the canvas (pan and zoom still work between the taps; Esc or
+"Anuluj" leaves), names it, and `POST /templates/snapshot {x1, y1, x2, y2, title}` makes the
+template on the server (pxls-web `public/include/canvasSnapshot.js`, pxls
+`TemplatesHandler.snapshot`).
+
+- The server reads the box from the board itself: only cells whose current pixel a player
+  placed (`ReferenceBuilder.paintedOnCanvas`; background and starting art stay transparent),
+  empty edges trimmed, one image pixel per canvas pixel in palette colours, `unconverted`.
+  So the reference matches the canvas 100% at creation.
+- Box at most `templates.snapshotMaxSide` (default 500) per side. Same gates as sharing (signed
+  in, not banned, `templates.minPixels`, link limit, name filter) and the same rate limit.
+- The row is marked `public_templates.from_canvas`; the panel shows ", z płótna" after the
+  position.
+- Protection (the user, 2026-12-11): a snapshot is made after the painting, so its age proves
+  nothing. Protecting one needs the faction's members (owner included) to have placed at least
+  `protection.minByMembers` (60%) of its matching pixels, on top of the usual rules. Helpers
+  still count for uploaded templates.
+- In the older-copy check an older snapshot blocks only if its author's faction painted at least
+  60% of it, so snapshotting someone's art first does not take it from them.
+- Tested on a local stack: a snapshot of another faction's art is refused (0%), the painters'
+  own snapshot protects (100% finished, not blocked by the earlier foreign snapshot), and a later
+  uploaded copy of it is blocked by the painters' snapshot.
