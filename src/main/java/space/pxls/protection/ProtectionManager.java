@@ -486,8 +486,39 @@ public final class ProtectionManager {
         if (f.getOwner() != t.uid && FactionRoster.roleOf(f.getId(), t.uid).isEmpty()) {
             throw new Refused(String.format("Chronić można tylko szablon, którego autorem jest członek frakcji. %s, autor tego szablonu, nie należy do frakcji [%s].", t.author, f.getTag()));
         }
+        // A template made from the canvas (2026-12-11) was made after the painting, so its age
+        // says nothing about who designed the art: here the faction's members must have painted
+        // most of what matches.
+        if (t.fromCanvas) {
+            double share = membersShare(f.getId(), ref);
+            if (share < minByMembers()) {
+                throw new Refused(String.format("Ten szablon powstał z zaznaczenia na płótnie, więc frakcja może go chronić, jeśli jej członkowie postawili co najmniej %d%% jego pikseli. " +
+                    "Członkowie [%s] postawili %d%%.", Math.round(minByMembers() * 100), f.getTag(), (int) Math.floor(share * 100)));
+            }
+        }
         Refused older = olderCopy(f.getId(), t, ref);
         if (older != null) throw older;
+    }
+
+    /**
+     * Of the reference's cells that show the right colour now, the share whose current pixel was
+     * placed by a member (or the owner) of the faction.
+     */
+    double membersShare(int fid, ReferenceBuilder.Reference ref) {
+        Set<Integer> memberIds = new HashSet<>(FactionRoster.joinTimes(fid).keySet());
+        FactionManager.getInstance().getByID(fid).ifPresent(f -> memberIds.add(f.getOwner()));
+        int[] authors = ProtectionStore.currentAuthors(ref.x(), ref.y(), ref.width(), ref.height());
+        int matching = 0, byMembers = 0;
+        for (int cy = 0; cy < ref.height(); cy++) {
+            for (int cx = 0; cx < ref.width(); cx++) {
+                int want = ref.cells()[cy * ref.width() + cx] & 0xFF;
+                if (want == ReferenceBuilder.NONE) continue;
+                if ((App.getPixel(ref.x() + cx, ref.y() + cy) & 0xFF) != want) continue;
+                matching++;
+                if (memberIds.contains(authors[cy * ref.width() + cx])) byMembers++;
+            }
+        }
+        return matching == 0 ? 0 : byMembers / (double) matching;
     }
 
     /** Share of this reference's cells an older template has in the same colour, to count as a copy. */
@@ -524,6 +555,9 @@ public final class ProtectionManager {
             }
             if (same >= count * COPY_SHARE) {
                 space.pxls.data.DBFaction df = theirs.get(0);
+                // an older snapshot names the owner only if that faction painted it, else anyone
+                // could block a work by snapshotting it first
+                if (o.fromCanvas && theirs.stream().noneMatch(f -> membersShare(f.id, r) >= minByMembers())) continue;
                 return new Refused(String.format("Ta praca ma już starszy szablon frakcji [%s] (autor: %s), więc chronić ją może tylko ta frakcja.", df.tag, o.author));
             }
         }
