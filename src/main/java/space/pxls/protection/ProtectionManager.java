@@ -624,8 +624,8 @@ public final class ProtectionManager {
 
     /**
      * Protects a work for the faction: in a free place (replacing null) or instead of one of its
-     * works. Replacing by the faction starts the change wait; adding does not (it is refused while
-     * a wait runs, so remove + add cannot skip it).
+     * works. Replacing by the faction starts the change wait; adding does not, and is allowed
+     * while a wait runs (the user, 2026-12-11: the wait is for changing, not for adding).
      */
     public int protect(int fid, Integer replacing, String name, ReferenceBuilder.Reference ref, String source, String templateCode,
                        int by, boolean staff, String note) {

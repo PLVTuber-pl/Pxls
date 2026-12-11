@@ -199,12 +199,14 @@ public class ProtectionHandler {
             return;
         }
         ProtectionManager pm = ProtectionManager.get();
-        long wait = pm.waitSeconds(f.getId());
+        Integer replace = body == null ? null : integer(body, "replace");
+        // the wait is for changing a work (replace, remove); adding one in a free place is
+        // always allowed (the user, 2026-12-11)
+        long wait = replace == null ? 0 : pm.waitSeconds(f.getId());
         if (!dryRun && wait > 0) {
             send(exchange, StatusCodes.BAD_REQUEST, String.format("Chronione prace można zmienić za %s.", duration(wait)));
             return;
         }
-        Integer replace = body == null ? null : integer(body, "replace");
         String name = cleanName(body == null ? null : string(body, "name"), tpl.get().title);
         try {
             pm.checkSlot(f, replace);
