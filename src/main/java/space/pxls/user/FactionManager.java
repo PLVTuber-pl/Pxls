@@ -80,6 +80,8 @@ public class FactionManager {
         invalidate(fid);
         App.getDatabase().deleteFactionByFID(fid);
         App.getServer().broadcast(new ServerFactionClear(fid));
+        space.pxls.protection.ProtectionManager.get().invalidateMembers(fid);
+        space.pxls.protection.ProtectionManager.get().refresh();
     }
 
     /**
@@ -137,6 +139,7 @@ public class FactionManager {
             }
 
             App.getDatabase().addFactionBanForUID(uid, fid);
+            space.pxls.protection.ProtectionManager.get().invalidateMembers(fid);
             f.invalidate();
             update(f, false);
 
@@ -157,11 +160,13 @@ public class FactionManager {
 
     public void joinFaction(int fid, int uid) {
         App.getDatabase().joinFaction(fid, uid);
+        space.pxls.protection.ProtectionManager.get().invalidateMembers(fid);
         invalidate(fid);
     }
 
     public void leaveFaction(int fid, int uid) {
         App.getDatabase().leaveFaction(fid, uid);
+        space.pxls.protection.ProtectionManager.get().invalidateMembers(fid);
         invalidate(fid);
     }
 

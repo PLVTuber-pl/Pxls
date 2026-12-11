@@ -40,6 +40,14 @@ public class User {
     private boolean flaggedForCaptcha = true;
     private boolean justShowedCaptcha;
     private boolean lastPlaceWasStack = false;
+    // PLVTuber protected works: damage placed from the stack carries its penalty to the next
+    // cooldown (seconds), the stack does not refill until stackBlockedUntil, and the last
+    // placement's kind lets an undo take the penalty back.
+    private int pendingPenaltySeconds = 0;
+    private long stackBlockedUntil = 0;
+    private boolean lastPlaceWasDamage = false;
+    private int penaltyBeforeLastPlace = 0;
+    private long stackBlockedBeforeLastPlace = 0;
     private AtomicBoolean placingLock = new AtomicBoolean(false);
     private AtomicBoolean undoLock = new AtomicBoolean(false);
     private boolean isPermaChatbanned = false;
@@ -164,6 +172,45 @@ public class User {
 
     public long getLastPixelTime() {
         return this.lastPixelTime;
+    }
+
+    /** PLVTuber: the stack refills from the last pixel, or from the end of a damage penalty if later. */
+    private long stackClockStart(long lastPixelTime) {
+        return Math.max(lastPixelTime, stackBlockedUntil);
+    }
+
+    public int getPendingPenaltySeconds() {
+        return pendingPenaltySeconds;
+    }
+
+    public void setPendingPenaltySeconds(int seconds) {
+        this.pendingPenaltySeconds = Math.max(0, seconds);
+    }
+
+    public long getStackBlockedUntil() {
+        return stackBlockedUntil;
+    }
+
+    public void setStackBlockedUntil(long until) {
+        this.stackBlockedUntil = until;
+    }
+
+    /** Remembers the penalty state before a placement, so an undo can restore it. */
+    public void rememberPenaltyState(boolean damage) {
+        this.lastPlaceWasDamage = damage;
+        this.penaltyBeforeLastPlace = pendingPenaltySeconds;
+        this.stackBlockedBeforeLastPlace = stackBlockedUntil;
+    }
+
+    public boolean lastPlaceWasDamage() {
+        return lastPlaceWasDamage;
+    }
+
+    /** Undo of the last placement: its penalty goes away with it. */
+    public void restorePenaltyState() {
+        this.pendingPenaltySeconds = penaltyBeforeLastPlace;
+        this.stackBlockedUntil = stackBlockedBeforeLastPlace;
+        this.lastPlaceWasDamage = false;
     }
 
     public float getRemainingCooldown() {
@@ -667,7 +714,7 @@ public class User {
             lastPixelTime = this.cooldownExpiry - (curCD*1000);
         }
 
-        long delta = (System.currentTimeMillis()-lastPixelTime) / 1000;
+        long delta = (System.currentTimeMillis()-stackClockStart(lastPixelTime)) / 1000;
         while(true) {
             int target = (curCD * multiplier) * (2 + getStacked() + addToN(getStacked()));
             if (delta >= target && getStacked() < maxStacked) {
@@ -690,7 +737,7 @@ public class User {
 
         int curCD = App.getServer().getPacketHandler().getCooldown();
         long lastPixelTime = getLastPixelTime() != 0 ? getLastPixelTime() : this.cooldownExpiry - (curCD * 1000L);
-        long delta = (System.currentTimeMillis() - lastPixelTime) / 1000;
+        long delta = (System.currentTimeMillis() - stackClockStart(lastPixelTime)) / 1000;
         long target = (long) curCD * App.getStackMultiplier() * (2 + getStacked() + addToN(getStacked()));
         return (int) Math.max(0, target - delta);
     }
@@ -932,6 +979,11 @@ public class User {
             }
             var members = optionalFaction.get().fetchMembersMinimal();
             var bans = optionalFaction.get().fetchBansMinimal();
+            var roster = FactionRoster.members(dbFaction.id);
+            String myRole = dbFaction.owner == id ? FactionRoster.OWNER
+                : roster.stream().filter(m -> m.uid() == id).map(FactionRoster.Member::role).findFirst().orElse(FactionRoster.MEMBER);
+            List<Integer> officers = roster.stream().filter(m -> FactionRoster.OFFICER.equals(m.role())).map(FactionRoster.Member::uid).toList();
+            boolean manages = myRole.equals(FactionRoster.OWNER) || myRole.equals(FactionRoster.OFFICER);
             profileFactions.add(new ProfileFaction(
                     dbFaction.id,
                     dbFaction.name,
@@ -942,7 +994,10 @@ public class User {
                     dbFaction.canvasCode,
                     dbFaction.created.getTime(),
                     members,
-                    bans
+                    bans,
+                    myRole,
+                    officers,
+                    manages ? FactionRoster.pending(dbFaction.id) : List.of()
             ));
         }
         return new UserProfile(
@@ -961,7 +1016,8 @@ public class User {
                 isPermaChatbanned,
                 chatbanExpiryTime,
                 factionBlocked,
-                getAllLogins()
+                getAllLogins(),
+                FactionRoster.ofUser(id)
         );
     }
 

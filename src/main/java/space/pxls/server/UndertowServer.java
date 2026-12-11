@@ -53,6 +53,7 @@ public class UndertowServer {
     private final StaffActionsHandler staffActions = new StaffActionsHandler();
     private final IpBansHandler ipBansHandler = new IpBansHandler();
     private final TemplatesHandler templatesHandler = new TemplatesHandler();
+    private final space.pxls.protection.ProtectionHandler protection = new space.pxls.protection.ProtectionHandler();
     private ConcurrentHashMap<Integer, User> authedUsers = new ConcurrentHashMap<Integer, User>();
     private final Config authConfig;
 
@@ -153,6 +154,21 @@ public class UndertowServer {
             .postPermGated("/templates", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::create), "http:shareTemplate", (int) App.getConfig().getDuration("server.limits.shareTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.shareTemplate.count")))
             .postPermGated("/templates/{code}/move", "templates.share", new RateLimitingHandler(new JsonReader(templatesHandler::move), "http:moveTemplate", (int) App.getConfig().getDuration("server.limits.moveTemplate.time", TimeUnit.SECONDS), App.getConfig().getInt("server.limits.moveTemplate.count")))
             .postPermGated("/templates/{code}/delete", "templates.share", templatesHandler::delete)
+            // PLVTuber: protected works, see ProtectionHandler
+            .getPermGated("/protection", "board.info", new DisableCacheHandler(protection::list))
+            .getPermGated("/protection/{id}", "board.info", protection::get)
+            .getPermGated("/protection/{id}/damage", "board.info", new DisableCacheHandler(protection::damage))
+            .getPermGated("/protection/faction/{fid}", "board.info", new DisableCacheHandler(protection::factionStatus))
+            .postPermGated("/protection/faction/{fid}", "faction.edit", new JsonReader(protection::factionProtect))
+            .postPermGated("/protection/faction/{fid}/check", "faction.edit", new JsonReader(protection::factionCheck))
+            .postPermGated("/protection/faction/{fid}/remove", "faction.edit", protection::factionRemove)
+            .postPermGated("/protection/faction/{fid}/reactivate", "faction.edit", protection::factionReactivate)
+            .getPermGated("/admin/protection", "protection.manage", new DisableCacheHandler(protection::adminList))
+            .postPermGated("/admin/protection/assign", "protection.manage", new JsonReader(protection::adminAssign))
+            .postPermGated("/admin/protection/remove", "protection.manage", new JsonReader(protection::adminRemove))
+            .postPermGated("/admin/protection/note", "protection.manage", new JsonReader(protection::adminNote))
+            .postPermGated("/admin/protection/liftWait", "protection.manage", new JsonReader(protection::adminLiftWait))
+            .postPermGated("/admin/protection/reactivate", "protection.manage", new JsonReader(protection::adminReactivate))
             .setFallbackHandler(pathHandler);
         //EncodingHandler encoder = new EncodingHandler(mainHandler, new ContentEncodingRepository().addEncodingHandler("gzip", new GzipEncodingProvider(), 50, Predicates.parse("max-content-size(1024)")));
 

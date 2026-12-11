@@ -40,6 +40,7 @@ import org.pac4j.core.util.Pac4jConstants;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
 
 public class WebHandler {
     public void getRequestingUserFactions(HttpServerExchange exchange) throws Exception {
@@ -161,13 +162,22 @@ public class WebHandler {
                             } catch (Exception ignored) {
                             }
                             if (joining) {
+                                // PLVTuber: joining is a request the owner or an officer accepts
                                 if (faction.getOwner() == user.getId() || faction.fetchMembers().stream().anyMatch(fUser -> fUser.getId() == user.getId())) { // attempt to short-circuit the left-hand if we own the place
-                                    sendBadRequest(exchange, "You are already a member of this faction.");
+                                    sendBadRequest(exchange, "Już należysz do tej frakcji.");
                                 } else if (faction.fetchBans().stream().anyMatch(fUser -> fUser.getId() == user.getId())) {
-                                    sendBadRequest(exchange, "You are banned from this faction. Please contact the owner and try again.");
+                                    sendBadRequest(exchange, "Masz bana w tej frakcji. Skontaktuj się z jej właścicielem.");
+                                } else if (FactionRoster.find(fid, user.getId()).map(r -> r.status().equals("pending")).orElse(false)) {
+                                    sendBadRequest(exchange, "Prośba o dołączenie już czeka na decyzję.");
                                 } else {
-                                    FactionManager.getInstance().joinFaction(fid, user.getId());
-                                    user.setDisplayedFactionMaybe(fid);
+                                    long wait = FactionRoster.secondsUntilMayAsk(fid, user.getId());
+                                    if (wait > 0) {
+                                        sendBadRequest(exchange, String.format("Ta frakcja odrzuciła Twoją prośbę. Możesz poprosić ponownie za %d h %d min.", wait / 3600, (wait % 3600) / 60));
+                                    } else {
+                                        FactionRoster.request(fid, user.getId());
+                                        notifyManagers(faction, String.format("%s prosi o dołączenie do frakcji %s. Zdecyduj w profilu, w zakładce Frakcje.", user.getName(), faction.getName()));
+                                        sendObj(200, exchange, Map.of("status", "requested"));
+                                    }
                                 }
                             } else {
                                 if (faction.getOwner() == user.getId()) {
@@ -179,6 +189,15 @@ public class WebHandler {
                                     }
                                 }
                             }
+                        } else if (dataObj.has("cancelRequest")) { // PLVTuber: the player withdraws their own request
+                            FactionRoster.find(fid, user.getId()).filter(r -> r.status().equals("pending"))
+                                .ifPresent(r -> FactionRoster.decide(fid, user.getId(), "cancelled", user.getId()));
+                        } else if (dataObj.has("request") && dataObj.get("request").isJsonObject()) { // PLVTuber: accept/decline
+                            handleJoinDecision(exchange, user, faction, dataObj.getAsJsonObject("request"));
+                        } else if (dataObj.has("officer") && dataObj.get("officer").isJsonObject()) { // PLVTuber: owner names officers
+                            handleOfficer(exchange, user, faction, dataObj.getAsJsonObject("officer"));
+                        } else if (dataObj.has("kick")) { // PLVTuber: remove a member (owner: anyone, officer: plain members)
+                            handleKick(exchange, user, faction, dataObj.get("kick").getAsString());
                         } else if (dataObj.has("banState") && dataObj.has("user")) {
                             boolean isBanned;
                             String opUser;
@@ -1578,6 +1597,103 @@ public class WebHandler {
                 .put(Headers.CONTENT_TYPE, "application/binary")
                 .put(HttpString.tryFromString("Access-Control-Allow-Origin"), "*");
         exchange.getResponseSender().send(App.getPlacemapData());
+    }
+
+    // ---- PLVTuber: faction join requests, officers, removing members ----
+
+    private static void notifyManagers(Faction faction, String message) {
+        java.util.Set<Integer> ids = new java.util.HashSet<>();
+        ids.add(faction.getOwner());
+        for (FactionRoster.Member m : FactionRoster.members(faction.getId())) {
+            if (FactionRoster.OFFICER.equals(m.role())) ids.add(m.uid());
+        }
+        for (int id : ids) alertIfOnline(id, message);
+    }
+
+    private static void alertIfOnline(int uid, String message) {
+        User u = App.getUserManager().getByID(uid);
+        if (u == null) return;
+        space.pxls.server.packets.socket.ServerAlert packet = new space.pxls.server.packets.socket.ServerAlert("PLVTuber", escapeHtml4(message));
+        for (io.undertow.websockets.core.WebSocketChannel ch : u.getConnections()) App.getServer().send(ch, packet);
+    }
+
+    private void handleJoinDecision(HttpServerExchange exchange, User user, Faction faction, JsonObject req) {
+        if (!FactionRoster.canManage(faction.getId(), user.getId())) {
+            send(StatusCodes.FORBIDDEN, exchange, "Prośby rozpatruje właściciel albo oficer frakcji.");
+            return;
+        }
+        String name;
+        boolean accept;
+        try {
+            name = req.get("user").getAsString();
+            accept = req.get("accept").getAsBoolean();
+        } catch (Exception e) {
+            sendBadRequest(exchange, "Brak gracza albo decyzji.");
+            return;
+        }
+        User applicant = App.getUserManager().getByName(name);
+        if (applicant == null || FactionRoster.find(faction.getId(), applicant.getId()).filter(r -> r.status().equals("pending")).isEmpty()) {
+            sendBadRequest(exchange, "Ta prośba już nie czeka na decyzję.");
+            return;
+        }
+        if (accept) {
+            if (faction.fetchBans().stream().anyMatch(b -> b.getId() == applicant.getId())) {
+                sendBadRequest(exchange, "Ten gracz ma bana w frakcji. Najpierw go odbanuj.");
+                return;
+            }
+            FactionManager.getInstance().joinFaction(faction.getId(), applicant.getId());
+            applicant.setDisplayedFactionMaybe(faction.getId());
+            FactionRoster.decide(faction.getId(), applicant.getId(), "accepted", user.getId());
+            alertIfOnline(applicant.getId(), String.format("Frakcja %s przyjęła Cię do siebie.", faction.getName()));
+        } else {
+            FactionRoster.decide(faction.getId(), applicant.getId(), "declined", user.getId());
+            alertIfOnline(applicant.getId(), String.format("Frakcja %s odrzuciła Twoją prośbę o dołączenie.", faction.getName()));
+        }
+    }
+
+    private void handleOfficer(HttpServerExchange exchange, User user, Faction faction, JsonObject req) {
+        if (user.getId() != faction.getOwner()) {
+            send(StatusCodes.FORBIDDEN, exchange, "Oficerów wyznacza właściciel frakcji.");
+            return;
+        }
+        String name;
+        boolean state;
+        try {
+            name = req.get("user").getAsString();
+            state = req.get("state").getAsBoolean();
+        } catch (Exception e) {
+            sendBadRequest(exchange, "Brak gracza albo stanu.");
+            return;
+        }
+        User target = App.getUserManager().getByName(name);
+        if (target == null || target.getId() == faction.getOwner()
+            || FactionRoster.roleOf(faction.getId(), target.getId()).isEmpty()) {
+            sendBadRequest(exchange, "Ten gracz nie jest członkiem frakcji.");
+            return;
+        }
+        FactionRoster.setRole(faction.getId(), target.getId(), state ? FactionRoster.OFFICER : FactionRoster.MEMBER);
+        FactionManager.getInstance().invalidate(faction.getId());
+    }
+
+    private void handleKick(HttpServerExchange exchange, User user, Faction faction, String name) {
+        String myRole = FactionRoster.roleOf(faction.getId(), user.getId()).orElse("");
+        User target = name == null ? null : App.getUserManager().getByName(name.trim());
+        String theirRole = target == null ? null : FactionRoster.roleOf(faction.getId(), target.getId()).orElse(null);
+        if (target == null || theirRole == null) {
+            sendBadRequest(exchange, "Ten gracz nie jest członkiem frakcji.");
+            return;
+        }
+        boolean allowed = (myRole.equals(FactionRoster.OWNER) && !theirRole.equals(FactionRoster.OWNER))
+            || (myRole.equals(FactionRoster.OFFICER) && theirRole.equals(FactionRoster.MEMBER));
+        if (!allowed) {
+            send(StatusCodes.FORBIDDEN, exchange, "Nie możesz usunąć tego gracza z frakcji.");
+            return;
+        }
+        FactionManager.getInstance().leaveFaction(faction.getId(), target.getId());
+        if (target.getDisplayedFaction().map(f -> f.getId() == faction.getId()).orElse(false)) {
+            target.setDisplayedFaction(null, false, true);
+        }
+        alertIfOnline(target.getId(), String.format("Usunięto Cię z frakcji %s.", faction.getName()));
     }
 
     public void lookup(HttpServerExchange exchange) {

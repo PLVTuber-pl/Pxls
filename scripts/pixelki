@@ -58,6 +58,20 @@ Pause  (stops placing for every player; administrators can still place)
                                           closed (since this pause began), with how steady
                                           their clicks were (near 0 = script-like)
 
+Protected works  (one per faction; see docs/protected-works.md)
+  protect                                 list the protected works with condition
+  protect assign <faction> <x1> <y1> <x2> <y2> [--only-members] [--name <name…>]
+                                          protect what is on the canvas in the box for the
+                                          faction (id or tag); --only-members keeps only
+                                          pixels its members placed; without --yes it only
+                                          checks and shows what would be protected
+  protect assign <faction> --template <code|#tpl link> [--name <name…>]
+  protect … --force                       skip the size/finished/members checks (staff)
+  protect remove <id> [note…]             end a protection
+  protect note <id> <note…>               staff note on a work
+  protect reactivate <id>                 a lapsed work back on
+  protect lift-wait <faction>             let the faction change its work now
+
 Chat
   chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]
   unchatban <nick> <reason…>
@@ -120,8 +134,8 @@ function parseArgs(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all' || a === '--yes' || a === '--pixels') flags[a.slice(2)] = true;
-    else if (a === '--rollback' || a === '--purge' || a === '--by' || a === '--since' || a === '--limit' || a === '--outcome' || a === '--reply') flags[a.slice(2)] = argv[++i];
+    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all' || a === '--yes' || a === '--pixels' || a === '--force' || a === '--only-members') flags[a.slice(2)] = true;
+    else if (a === '--rollback' || a === '--purge' || a === '--by' || a === '--since' || a === '--limit' || a === '--outcome' || a === '--reply' || a === '--name' || a === '--template' || a === '--note') flags[a.slice(2)] = argv[++i];
     else rest.push(a);
   }
   return { flags, rest };
@@ -131,7 +145,7 @@ function need(args, count, usage) {
   if (args.length < count) fail(`Usage: pixelki ${usage}`);
 }
 
-async function call(method, route, { query, form } = {}) {
+async function call(method, route, { query, form, json } = {}) {
   const url = new URL(BASE + route);
   if (query) Object.entries(query).forEach(([k, v]) => v !== undefined && url.searchParams.set(k, String(v)));
   const headers = { 'X-Pixelki-Token': readToken(), 'User-Agent': 'pixelki-cli/1.0' };
@@ -139,6 +153,10 @@ async function call(method, route, { query, form } = {}) {
   if (form) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
     body = new URLSearchParams(Object.entries(form).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString();
+  }
+  if (json) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(json);
   }
   let res;
   try {
@@ -386,6 +404,61 @@ const commands = {
         console.log(sub === 'off' ? 'Placing is open again.' : `Placing is not paused (canvas state: ${d.state}).`);
       }
     });
+  },
+
+  async protect(args, flags) {
+    const sub = args[0];
+    const pct = v => `${Math.round(v * 100)}%`;
+    if (!sub || sub === 'list') {
+      const res = await call('GET', '/admin/protection');
+      return print(flags, res, d => {
+        if (!d.works.length) return console.log('No protected works.');
+        console.log('  id  faction        work                           box                 condition  status   24h damage  note');
+        for (const r of d.works) {
+          const w = r.work;
+          const box = `${w.x},${w.y} ${w.width}×${w.height}`;
+          const cond = `${pct(w.cells ? w.correct / w.cells : 0)} of ${w.cells}`;
+          const status = w.status + (r.lowSince ? ' (low)' : '');
+          console.log(`  ${String(w.id).padStart(3)} ${`[${w.tag}]`.padEnd(14)} ${w.name.slice(0, 30).padEnd(30)} ${box.padEnd(19)} ${cond.padEnd(10)} ${status.padEnd(8)} ${String(r.damage24h).padStart(10)}  ${r.staffNote || ''}`);
+        }
+      });
+    }
+    if (sub === 'assign') {
+      need(args, 2, 'protect assign <faction> (<x1> <y1> <x2> <y2> | --template <code>) [--only-members] [--name <name>] [--force] [--yes]');
+      const body = { faction: args[1], force: !!flags.force, onlyMembers: !!flags['only-members'], name: flags.name, note: flags.note, dryRun: !flags.yes };
+      if (flags.template) body.template = flags.template;
+      else {
+        need(args, 6, 'protect assign <faction> <x1> <y1> <x2> <y2> [--only-members] [--yes]');
+        Object.assign(body, { x1: +args[2], y1: +args[3], x2: +args[4], y2: +args[5] });
+      }
+      const res = await call('POST', '/admin/protection/assign', { json: body });
+      return print(flags, res, d => {
+        console.log(`${flags.yes ? 'Protected' : 'Would protect'}: ${d.width}×${d.height} at ${d.x},${d.y}, ${d.cells} pixels; ${pct(d.finished)} right on the canvas, ${pct(d.byMembersShare)} of those by members.`);
+        if (flags.yes) console.log(`Work id ${d.id}.`);
+        else console.log('Nothing changed. Add --yes to protect it.');
+      });
+    }
+    if (sub === 'remove') {
+      need(args, 2, 'protect remove <id> [note…]');
+      await call('POST', '/admin/protection/remove', { json: { id: +args[1], note: args.slice(2).join(' ') || undefined } });
+      return console.log(`Protection ${args[1]} removed.`);
+    }
+    if (sub === 'note') {
+      need(args, 3, 'protect note <id> <note…>');
+      await call('POST', '/admin/protection/note', { json: { id: +args[1], note: args.slice(2).join(' ') } });
+      return console.log('Note saved.');
+    }
+    if (sub === 'reactivate') {
+      need(args, 2, 'protect reactivate <id>');
+      await call('POST', '/admin/protection/reactivate', { json: { id: +args[1] } });
+      return console.log(`Protection ${args[1]} is active again.`);
+    }
+    if (sub === 'lift-wait') {
+      need(args, 2, 'protect lift-wait <faction>');
+      await call('POST', '/admin/protection/liftWait', { json: { faction: args[1] } });
+      return console.log('The faction may change its protected work now.');
+    }
+    fail('protect [list | assign | remove | note | reactivate | lift-wait]');
   },
 
   async refused(args, flags) {

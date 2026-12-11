@@ -14,5 +14,10 @@ public record ProfileFaction(
         String canvasCode,
         long created,
         List<UserProfileMinimal> members,
-        List<UserProfileMinimal> bans
+        List<UserProfileMinimal> bans,
+        // PLVTuber: the viewer's role (owner/officer/member), the officers' ids and, for the
+        // owner and officers, the pending join requests
+        String myRole,
+        List<Integer> officers,
+        List<FactionRoster.Request> requests
 ) {}

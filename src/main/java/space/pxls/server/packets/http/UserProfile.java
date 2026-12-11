@@ -2,6 +2,7 @@ package space.pxls.server.packets.http;
 
 import space.pxls.auth.Provider;
 import space.pxls.user.ProfileFaction;
+import space.pxls.user.FactionRoster;
 import space.pxls.user.Role;
 
 import java.util.List;
@@ -22,5 +23,7 @@ public record UserProfile(
         boolean isPermaChatBanned,
         long chatBanExpiry,
         boolean isFactionRestricted,
-        List<Provider> logins
+        List<Provider> logins,
+        // PLVTuber: this player's join requests still waiting for a decision
+        List<FactionRoster.Request> joinRequests
 ) {}

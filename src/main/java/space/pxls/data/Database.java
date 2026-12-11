@@ -629,6 +629,11 @@ public class Database {
      * whole history. Returns at most {@code limit + 1} rows so the caller can tell the list was cut.
      * Uses the (x, y) index, so a small box stays cheap however long the canvas has run.
      */
+    /** PLVTuber: the shared connection pool, for stores that keep their own tables (protection, faction requests). */
+    public Jdbi jdbi() {
+        return jdbi;
+    }
+
     /** PLVTuber: a value from plvtuber_settings, or null. */
     public String getSetting(String key) {
         return jdbi.withHandle(handle -> handle.select("SELECT value FROM plvtuber_settings WHERE key = :key")

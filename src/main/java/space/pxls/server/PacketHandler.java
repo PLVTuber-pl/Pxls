@@ -255,6 +255,11 @@ public class PacketHandler {
                     sendAvailablePixels(user, "undo");
                 }
                 user.setCooldown(0);
+                // PLVTuber protected works: an undone damage pixel takes its penalty with it
+                if (user.lastPlaceWasDamage()) {
+                    space.pxls.protection.ProtectionManager.get().afterUndo(user, thisPixel.x, thisPixel.y);
+                }
+                user.restorePenaltyState();
                 DBPixelPlacementFull lastPixel = App.getDatabase().getPixelByID(thisPixel.secondaryId);
                 if (lastPixel != null) {
                     App.getDatabase().putUserUndoPixel(lastPixel, user, thisPixel.id);
@@ -314,9 +319,21 @@ public class PacketHandler {
                         int c_old = c;
                         if (user.hasIgnorePlacemap() || (isInsidePlacemap && isColorDifferent)) {
                             int seconds = getCooldown();
-                            if (c_old != 0xFF && c_old != -1 && App.getDatabase().shouldPixelTimeIncrease(user.getId(), cp.getX(), cp.getY()) && App.getConfig().getBoolean("backgroundPixel.enabled")) {
+                            // PLVTuber protected works: a repair or damage on a protected cell has its own
+                            // cooldown instead of the "painting over" one.
+                            int baseCooldown = seconds;
+                            space.pxls.protection.ProtectionManager.Classification protection =
+                                user.hasIgnoreCooldown() || user.hasIgnorePlacemap()
+                                    ? new space.pxls.protection.ProtectionManager.Classification(space.pxls.protection.ProtectionManager.Kind.NONE, null)
+                                    : space.pxls.protection.ProtectionManager.get().classify(user, cp.getX(), cp.getY(), cp.getColor());
+                            if (protection.kind() == space.pxls.protection.ProtectionManager.Kind.REPAIR) {
+                                seconds = (int) Math.max(1, Math.round(baseCooldown * space.pxls.protection.ProtectionManager.repairMultiplier()));
+                            } else if (protection.kind() == space.pxls.protection.ProtectionManager.Kind.DAMAGE) {
+                                seconds = (int) Math.round(baseCooldown * space.pxls.protection.ProtectionManager.damageMultiplier());
+                            } else if (c_old != 0xFF && c_old != -1 && App.getDatabase().shouldPixelTimeIncrease(user.getId(), cp.getX(), cp.getY()) && App.getConfig().getBoolean("backgroundPixel.enabled")) {
                                 seconds = (int)Math.round(seconds * App.getConfig().getDouble("backgroundPixel.multiplier"));
                             }
+                            boolean isDamage = protection.kind() == space.pxls.protection.ProtectionManager.Kind.DAMAGE;
                             if (user.isShadowBanned()) {
                                 // ok let's just pretend to set a pixel...
                                 App.logShadowbannedPixel(cp.getX(), cp.getY(), cp.getColor(), user.getName(), ip);
@@ -334,19 +351,34 @@ public class PacketHandler {
                                 broadcastPixelUpdate(cp.getX(), cp.getY(), cp.getColor());
                                 ackPlace(user, cp.getX(), cp.getY());
                                 sendPixelCountUpdate(user);
+                                if (!modAction) {
+                                    try {
+                                        space.pxls.protection.ProtectionManager.get().afterPlace(user, cp.getX(), cp.getY(), cp.getColor(), protection);
+                                    } catch (Exception e) {
+                                        App.getLogger().error("Protection bookkeeping failed", e);
+                                    }
+                                }
                             }
                             if (!user.hasIgnoreCooldown()) {
                                 if (user.isIdled()) {
                                     user.setIdled(false);
                                 }
                                 user.setLastPixelTime();
+                                user.rememberPenaltyState(isDamage);
                                 if (user.getStacked() > 0) {
                                     user.setLastPlaceWasStack(true);
                                     user.setStacked(user.getStacked()-1);
+                                    // PLVTuber: damage from the stack is allowed; its penalty waits for the next cooldown
+                                    if (isDamage) user.setPendingPenaltySeconds(Math.max(user.getPendingPenaltySeconds(), seconds));
                                     sendAvailablePixels(user, "consume");
                                 } else {
                                     user.setLastPlaceWasStack(false);
+                                    boolean penalised = isDamage || user.getPendingPenaltySeconds() > 0;
+                                    seconds = Math.max(seconds, user.getPendingPenaltySeconds());
+                                    user.setPendingPenaltySeconds(0);
                                     user.setCooldown(seconds);
+                                    // PLVTuber: no stack refills while a damage penalty runs
+                                    if (penalised) user.setStackBlockedUntil(System.currentTimeMillis() + seconds * 1000L);
                                     App.getDatabase().updateUserTime(user.getId(), seconds);
                                     sendAvailablePixels(user, "consume");
                                 }

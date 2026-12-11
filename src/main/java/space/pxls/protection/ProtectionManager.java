@@ -1,0 +1,470 @@
+package space.pxls.protection;
+
+import com.typesafe.config.Config;
+import space.pxls.App;
+import space.pxls.server.packets.socket.ServerProtection;
+import space.pxls.user.Faction;
+import space.pxls.user.FactionManager;
+import space.pxls.user.FactionRoster;
+import space.pxls.user.User;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * PLVTuber: protected works. Each faction may protect one finished work; the server keeps a
+ * map of which work covers every cell and the colour the work has there.
+ *
+ * What a placement on a protected cell costs (instead of the 2.5× "painting over" cooldown):
+ *   - the work's own colour (a repair), anyone:          base × repairMultiplier (0.25)
+ *   - another colour, an established member of the owner: normal rules (reworking own art)
+ *   - another colour, anyone else (damage):              base × damageMultiplier (10)
+ * A member counts after memberAge (24 h) in the faction, so a fresh member cannot be planted.
+ * Damage from stacked pixels is allowed; its penalty lands on the next cooldown, and the stack
+ * does not refill during a penalty (see PacketHandler / User).
+ *
+ * Every minute the condition (share of cells in the right colour) of each work is measured.
+ * Under lapseBelow (50%) for lapseAfter (24 h), the work lapses: no longer enforced, the
+ * faction may re-activate it after repairing.
+ */
+public final class ProtectionManager {
+    public enum Kind { NONE, REPAIR, OWN, DAMAGE }
+
+    public record Classification(Kind kind, Work work) {
+        static final Classification NONE = new Classification(Kind.NONE, null);
+    }
+
+    /** A work as the engine sees it. Condition fields are refreshed every minute. */
+    public static final class Work {
+        public final ProtectionStore.Row row;
+        public final int cells;
+        volatile int correct;
+        volatile Instant lowSince;
+
+        Work(ProtectionStore.Row row) {
+            this.row = row;
+            int n = 0;
+            for (byte b : row.reference()) if ((b & 0xFF) != ReferenceBuilder.NONE) n++;
+            this.cells = n;
+            this.lowSince = row.lowSince();
+        }
+
+        public int correct() {
+            return correct;
+        }
+
+        public double condition() {
+            return cells == 0 ? 0 : correct / (double) cells;
+        }
+
+        public int refAt(int x, int y) {
+            int cx = x - row.x(), cy = y - row.y();
+            if (cx < 0 || cy < 0 || cx >= row.width() || cy >= row.height()) return ReferenceBuilder.NONE;
+            return row.reference()[cy * row.width() + cx] & 0xFF;
+        }
+
+        public boolean active() {
+            return ProtectionStore.ACTIVE.equals(row.status());
+        }
+    }
+
+    private static final ProtectionManager INSTANCE = new ProtectionManager();
+
+    public static ProtectionManager get() {
+        return INSTANCE;
+    }
+
+    private volatile Map<Integer, Work> works = Map.of();
+    /** work id covering each cell (active works only), 0 = none. */
+    private volatile int[] grid = new int[0];
+    private final Map<Integer, CachedMembers> members = new ConcurrentHashMap<>();
+    private final Map<Integer, GriefWindow> grief = new ConcurrentHashMap<>();
+
+    private record CachedMembers(Map<Integer, Long> joinedAt, long loadedAt) {}
+
+    private ProtectionManager() {}
+
+    // ---- settings ----
+
+    private static Config conf() {
+        return App.getConfig();
+    }
+
+    private static double dbl(String path, double def) {
+        return conf().hasPath(path) ? conf().getDouble(path) : def;
+    }
+
+    private static int num(String path, int def) {
+        return conf().hasPath(path) ? conf().getInt(path) : def;
+    }
+
+    private static long secs(String path, long def) {
+        return conf().hasPath(path) ? conf().getDuration(path, TimeUnit.SECONDS) : def;
+    }
+
+    public static boolean enabled() {
+        return !conf().hasPath("protection.enabled") || conf().getBoolean("protection.enabled");
+    }
+
+    public static double damageMultiplier() { return dbl("protection.damageMultiplier", 10); }
+    public static double repairMultiplier() { return dbl("protection.repairMultiplier", 0.25); }
+    public static int maxWidth() { return num("protection.maxWidth", 200); }
+    public static int maxHeight() { return num("protection.maxHeight", 200); }
+    public static double minFinished() { return dbl("protection.minFinished", 0.8); }
+    public static double minByMembers() { return dbl("protection.minByMembers", 0.6); }
+    public static long memberAgeSeconds() { return secs("protection.memberAge", 24 * 3600); }
+    public static long changeWaitSeconds() { return secs("protection.changeWait", 24 * 3600); }
+    public static double lapseBelow() { return dbl("protection.lapseBelow", 0.5); }
+    public static long lapseAfterSeconds() { return secs("protection.lapseAfter", 24 * 3600); }
+    static int griefWindow() { return num("protection.grief.window", 30); }
+    static int griefDamage() { return num("protection.grief.damage", 25); }
+    static long griefReportEverySeconds() { return secs("protection.grief.reportEvery", 24 * 3600); }
+
+    // ---- lifecycle ----
+
+    public void start() {
+        ProtectionStore.init();
+        reload();
+        new Timer("protection-condition", true).schedule(new TimerTask() {
+            @Override
+            public void run() {
+                try {
+                    tickCondition();
+                } catch (Exception e) {
+                    App.getLogger().error("Protection condition check failed", e);
+                }
+            }
+        }, 5_000, 60_000);
+    }
+
+    /** Reads the works from the database and rebuilds the cell map. */
+    public synchronized void reload() {
+        Map<Integer, Work> next = new LinkedHashMap<>();
+        for (ProtectionStore.Row row : ProtectionStore.current()) {
+            Work w = new Work(row);
+            Work old = works.get(row.id());
+            if (old != null) w.correct = old.correct;
+            next.put(row.id(), w);
+        }
+        int cw = App.getWidth(), ch = App.getHeight();
+        int[] g = new int[cw * ch];
+        for (Work w : next.values()) {
+            if (!w.active()) continue;
+            ProtectionStore.Row r = w.row;
+            for (int cy = 0; cy < r.height(); cy++) {
+                for (int cx = 0; cx < r.width(); cx++) {
+                    int x = r.x() + cx, y = r.y() + cy;
+                    if (x < 0 || y < 0 || x >= cw || y >= ch) continue;
+                    if ((r.reference()[cy * r.width() + cx] & 0xFF) == ReferenceBuilder.NONE) continue;
+                    g[y * cw + x] = r.id();
+                }
+            }
+        }
+        works = next;
+        grid = g;
+        for (Work w : next.values()) measure(w);
+    }
+
+    /** Something outside changed the works (a faction was deleted): reload and tell clients. */
+    public void refresh() {
+        changed();
+    }
+
+    private void changed() {
+        reload();
+        if (App.getServer() != null) App.getServer().broadcast(new ServerProtection(summaries()));
+    }
+
+    // ---- placing ----
+
+    public Classification classify(User user, int x, int y, int color) {
+        if (!enabled()) return Classification.NONE;
+        int[] g = grid;
+        int idx = y * App.getWidth() + x;
+        if (idx < 0 || idx >= g.length || g[idx] == 0) return Classification.NONE;
+        Work w = works.get(g[idx]);
+        if (w == null || !w.active()) return Classification.NONE;
+        int ref = w.refAt(x, y);
+        if (ref == ReferenceBuilder.NONE) return Classification.NONE;
+        if (color == ref) return new Classification(Kind.REPAIR, w);
+        if (isEstablishedMember(w.row.fid(), user.getId())) return new Classification(Kind.OWN, w);
+        return new Classification(Kind.DAMAGE, w);
+    }
+
+    /** Owner, or a member for at least memberAge. */
+    public boolean isEstablishedMember(int fid, int uid) {
+        Faction f = FactionManager.getInstance().getByID(fid).orElse(null);
+        if (f == null) return false;
+        if (f.getOwner() == uid) return true;
+        Long joined = membersOf(fid).get(uid);
+        return joined != null && System.currentTimeMillis() - joined >= memberAgeSeconds() * 1000;
+    }
+
+    private Map<Integer, Long> membersOf(int fid) {
+        CachedMembers c = members.get(fid);
+        if (c == null || System.currentTimeMillis() - c.loadedAt() > 60_000) {
+            c = new CachedMembers(FactionRoster.joinTimes(fid), System.currentTimeMillis());
+            members.put(fid, c);
+        }
+        return c.joinedAt();
+    }
+
+    /** Membership of a faction changed (join, leave, kick, ban, delete). */
+    public void invalidateMembers(int fid) {
+        members.remove(fid);
+    }
+
+    /** After a placement went through: log damage and watch for accounts that only damage. */
+    public void afterPlace(User user, int x, int y, int color, Classification c) {
+        if (c.kind() == Kind.DAMAGE) {
+            ProtectionStore.addDamage(c.work().row.id(), user.getId(), x, y, color);
+        }
+        GriefWindow gw = grief.computeIfAbsent(user.getId(), id -> new GriefWindow());
+        String report = gw.add(c.kind() == Kind.DAMAGE, c.work());
+        if (report != null) {
+            try {
+                Integer rid = App.getDatabase().insertServerReport(user.getId(), report);
+                App.getLogger().info("Protection: griefing report {} about {}", rid, user.getName());
+            } catch (Exception e) {
+                App.getLogger().error("Could not file griefing report", e);
+            }
+        }
+    }
+
+    public void afterUndo(User user, int x, int y) {
+        ProtectionStore.undoDamage(user.getId(), x, y);
+    }
+
+    /** The last placements of one account; a report when most of them damaged protected works. */
+    private static final class GriefWindow {
+        private final boolean[] ring = new boolean[200];
+        private final Set<Integer> worksHit = new HashSet<>();
+        private int size;
+        private int next;
+        private long lastReport;
+
+        synchronized String add(boolean damage, Work work) {
+            int window = Math.min(griefWindow(), ring.length);
+            ring[next] = damage;
+            next = (next + 1) % window;
+            size = Math.min(size + 1, window);
+            if (damage && work != null) worksHit.add(work.row.id());
+            if (!damage || size < window) return null;
+            int count = 0;
+            for (int i = 0; i < size; i++) if (ring[i]) count++;
+            long now = System.currentTimeMillis();
+            if (count < griefDamage() || now - lastReport < griefReportEverySeconds() * 1000) return null;
+            lastReport = now;
+            List<String> names = new ArrayList<>();
+            for (int id : worksHit) {
+                Work w = INSTANCE.works.get(id);
+                if (w == null) continue;
+                String tag = FactionManager.getInstance().getByID(w.row.fid()).map(Faction::getTag).orElse("?");
+                names.add("\"" + w.row.name() + "\" [" + tag + "]");
+            }
+            worksHit.clear();
+            return String.format("Niszczenie chronionych prac: %d z ostatnich %d pikseli tego konta to szkody na chronionych pracach (%s).",
+                count, size, String.join(", ", names));
+        }
+    }
+
+    // ---- condition and lapsing ----
+
+    private void measure(Work w) {
+        ProtectionStore.Row r = w.row;
+        int ok = 0;
+        for (int cy = 0; cy < r.height(); cy++) {
+            for (int cx = 0; cx < r.width(); cx++) {
+                int ref = r.reference()[cy * r.width() + cx] & 0xFF;
+                if (ref == ReferenceBuilder.NONE) continue;
+                int x = r.x() + cx, y = r.y() + cy;
+                if (x < 0 || y < 0 || x >= App.getWidth() || y >= App.getHeight()) continue;
+                if ((App.getPixel(x, y) & 0xFF) == ref) ok++;
+            }
+        }
+        w.correct = ok;
+    }
+
+    void tickCondition() {
+        boolean statusChanged = false;
+        Instant now = Instant.now();
+        for (Work w : works.values()) {
+            measure(w);
+            if (!w.active()) continue;
+            boolean low = w.condition() < lapseBelow();
+            if (low && w.lowSince == null) {
+                w.lowSince = now;
+                ProtectionStore.setLowSince(w.row.id(), now);
+            } else if (!low && w.lowSince != null) {
+                w.lowSince = null;
+                ProtectionStore.setLowSince(w.row.id(), null);
+            } else if (low && now.getEpochSecond() - w.lowSince.getEpochSecond() >= lapseAfterSeconds()) {
+                ProtectionStore.setStatus(w.row.id(), ProtectionStore.LAPSED, w.lowSince);
+                App.getLogger().info("Protection: work {} ({}) lapsed at {}%", w.row.id(), w.row.name(), Math.round(w.condition() * 100));
+                statusChanged = true;
+            }
+        }
+        if (statusChanged) changed();
+    }
+
+    // ---- choosing / removing ----
+
+    public static final class Refused extends Exception {
+        public Refused(String message) {
+            super(message);
+        }
+    }
+
+    /** What a check found, so the faction sees why a work was refused or accepted. */
+    public record Check(int cells, int matching, int byMembers, double finished, double theirs) {}
+
+    /**
+     * Checks a reference against the rules. With force (staff), size/finished/theirs/overlap are
+     * reported but not enforced.
+     */
+    public Check check(int fid, ReferenceBuilder.Reference ref, boolean force, Integer replacingWorkOf) throws Refused {
+        if (ref.width() == 0 || ref.count() == 0) throw new Refused("Na tym obszarze nie ma żadnych pikseli pracy.");
+        if (!force && (ref.width() > maxWidth() || ref.height() > maxHeight())) {
+            throw new Refused(String.format("Praca ma %d×%d pikseli, a można chronić najwyżej %d×%d.", ref.width(), ref.height(), maxWidth(), maxHeight()));
+        }
+        Set<Integer> memberIds = new HashSet<>(FactionRoster.joinTimes(fid).keySet());
+        FactionManager.getInstance().getByID(fid).ifPresent(f -> memberIds.add(f.getOwner()));
+        int[] authors = ProtectionStore.currentAuthors(ref.x(), ref.y(), ref.width(), ref.height());
+        int cells = 0, matching = 0, byMembers = 0;
+        for (int cy = 0; cy < ref.height(); cy++) {
+            for (int cx = 0; cx < ref.width(); cx++) {
+                int want = ref.cells()[cy * ref.width() + cx] & 0xFF;
+                if (want == ReferenceBuilder.NONE) continue;
+                cells++;
+                if ((App.getPixel(ref.x() + cx, ref.y() + cy) & 0xFF) == want) {
+                    matching++;
+                    if (memberIds.contains(authors[cy * ref.width() + cx])) byMembers++;
+                }
+            }
+        }
+        double finished = cells == 0 ? 0 : matching / (double) cells;
+        double theirs = matching == 0 ? 0 : byMembers / (double) matching;
+        Check result = new Check(cells, matching, byMembers, finished, theirs);
+        if (force) return result;
+        if (finished < minFinished()) {
+            throw new Refused(String.format("Praca nie jest jeszcze gotowa: na płótnie zgadza się %d%% pikseli, potrzeba co najmniej %d%%.",
+                Math.round(finished * 100), Math.round(minFinished() * 100)));
+        }
+        if (theirs < minByMembers()) {
+            throw new Refused(String.format("Tylko %d%% pikseli tej pracy postawili członkowie frakcji, potrzeba co najmniej %d%%.",
+                Math.round(theirs * 100), Math.round(minByMembers() * 100)));
+        }
+        Work overlap = overlapping(ref, fid);
+        if (overlap != null) {
+            String tag = FactionManager.getInstance().getByID(overlap.row.fid()).map(Faction::getTag).orElse("?");
+            throw new Refused(String.format("Praca nachodzi na chronioną pracę \"%s\" frakcji [%s].", overlap.row.name(), tag));
+        }
+        return result;
+    }
+
+    /** Another faction's active work sharing at least one cell with the reference. */
+    public Work overlapping(ReferenceBuilder.Reference ref, int fid) {
+        int[] g = grid;
+        int cw = App.getWidth();
+        for (int cy = 0; cy < ref.height(); cy++) {
+            for (int cx = 0; cx < ref.width(); cx++) {
+                if ((ref.cells()[cy * ref.width() + cx] & 0xFF) == ReferenceBuilder.NONE) continue;
+                int id = g[(ref.y() + cy) * cw + (ref.x() + cx)];
+                if (id == 0) continue;
+                Work w = works.get(id);
+                if (w != null && w.row.fid() != fid) return w;
+            }
+        }
+        return null;
+    }
+
+    /** Seconds until the faction may change its work again (0 = now). */
+    public long waitSeconds(int fid) {
+        Instant next = ProtectionStore.nextChangeAt(fid);
+        return next == null ? 0 : Math.max(0, next.getEpochSecond() - Instant.now().getEpochSecond());
+    }
+
+    /** Protects a work for the faction (replacing its current one) and starts the change wait. */
+    public int protect(int fid, String name, ReferenceBuilder.Reference ref, String source, String templateCode,
+                       int by, boolean staff, String note) {
+        int id = ProtectionStore.replace(fid, name, ref.x(), ref.y(), ref.width(), ref.height(), ref.cells(), source, templateCode, by, note);
+        if (!staff) ProtectionStore.setNextChangeAt(fid, Instant.now().plusSeconds(changeWaitSeconds()));
+        changed();
+        return id;
+    }
+
+    public void unprotect(int workId, int by, boolean staff) {
+        ProtectionStore.byId(workId).ifPresent(r -> {
+            ProtectionStore.remove(workId, by);
+            if (!staff) ProtectionStore.setNextChangeAt(r.fid(), Instant.now().plusSeconds(changeWaitSeconds()));
+        });
+        changed();
+    }
+
+    /** A lapsed work back to active (no change wait; same checks, against its own reference). */
+    public void reactivate(Work w, boolean force) throws Refused {
+        ReferenceBuilder.Reference ref = new ReferenceBuilder.Reference(w.row.x(), w.row.y(), w.row.width(), w.row.height(), w.row.reference());
+        check(w.row.fid(), ref, force, null);
+        ProtectionStore.setStatus(w.row.id(), ProtectionStore.ACTIVE, null);
+        changed();
+    }
+
+    public void liftWait(int fid) {
+        ProtectionStore.setNextChangeAt(fid, null);
+    }
+
+    // ---- reading ----
+
+    public Collection<Work> works() {
+        return works.values();
+    }
+
+    public Work work(int id) {
+        return works.get(id);
+    }
+
+    public Work workOf(int fid) {
+        for (Work w : works.values()) if (w.row.fid() == fid) return w;
+        return null;
+    }
+
+    /** Work covering x,y (active only), or null. */
+    public Work at(int x, int y) {
+        int[] g = grid;
+        int idx = y * App.getWidth() + x;
+        if (idx < 0 || idx >= g.length || g[idx] == 0) return null;
+        return works.get(g[idx]);
+    }
+
+    /** What every client gets: the works, their factions and condition, without the reference. */
+    public List<Summary> summaries() {
+        List<Summary> out = new ArrayList<>();
+        for (Work w : works.values()) out.add(summary(w));
+        return out;
+    }
+
+    public Summary summary(Work w) {
+        Faction f = FactionManager.getInstance().getByID(w.row.fid()).orElse(null);
+        return new Summary(w.row.id(), w.row.fid(), f == null ? "?" : f.getTag(), f == null ? "?" : f.getName(),
+            f == null ? 0 : f.getColor(), w.row.name(), w.row.x(), w.row.y(), w.row.width(), w.row.height(),
+            w.cells, w.correct, w.row.status(), w.row.createdAt() == null ? 0 : w.row.createdAt().toEpochMilli());
+    }
+
+    public record Summary(int id, int fid, String tag, String factionName, int color, String name, int x, int y,
+                          int width, int height, int cells, int correct, String status, long since) {}
+
+    /** Reference as base64, for outlines, the "wrong colour" warning and the repair overlay. */
+    public static String referenceBase64(Work w) {
+        return java.util.Base64.getEncoder().encodeToString(w.row.reference());
+    }
+}
