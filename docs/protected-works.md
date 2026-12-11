@@ -58,10 +58,14 @@ For a placement on a cell that belongs to an active protected work:
 |---|---|
 | Correct colour (repair), anyone | base × **repair multiplier** (default 0.25), replaces the 2.5× overwrite multiplier |
 | Wrong colour, member of the owning faction | normal rules (the faction may rework its own art) |
-| Wrong colour, anyone else | base × **damage multiplier** (default 10), replaces the 2.5× overwrite multiplier; also uses up all stacked pixels |
+| Wrong colour, anyone else | base × **damage multiplier** (default 10), replaces the 2.5× overwrite multiplier |
+
+Stacked pixels (the user, 2026-12-11): stacking works as today. A player can spend the pixels they
+have stacked, damage included; the penalty applies to the cooldown that follows, so the next new
+pixel takes 10× as long. At most one stack (6 pixels) of damage, then a long wait.
 
 "Member" = member for at least 24 h (so a fresh accepted member cannot be planted to grief). Both
-multipliers, the 24 h and the stack rule live in `pxls.conf` (`protection { ... }`).
+multipliers and the 24 h live in `pxls.conf` (`protection { ... }`).
 
 Undo within 5 s refunds as today. Staff (`board.cooldown.ignore`) are unaffected.
 
@@ -91,7 +95,7 @@ templates:
 
 ### Lapsing
 
-A work that stays under 50% correct for 24 h stops being protected (status `lapsed`), so abandoned
+Approved by the user 2026-12-11. A work that stays under 50% correct for 24 h stops being protected (status `lapsed`), so abandoned
 art can be reused. The faction can re-activate it after repairing (same checks, no 24 h wait for the
 same work).
 
