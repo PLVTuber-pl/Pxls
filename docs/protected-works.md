@@ -73,7 +73,9 @@ Undo within 5 s refunds as today. Staff (`board.cooldown.ignore`) are unaffected
 
 - Owner or officer picks one of the faction's shared templates (`#tpl` links) and its position.
 - The server checks before accepting:
-  - size: at most `protection.maxCells` cells (default 10,000, i.e. 100×100) and inside the canvas;
+  - size: the work's box at most `protection.maxWidth` × `protection.maxHeight` (200×200, the user
+    2026-12-11) and inside the canvas. On the 11.12 canvas only three groupings go over: AB's block
+    (345×196), HAT's tank (234×122) and BZI's area (244×125, possibly two works side by side);
   - finished: at least 80% of the reference cells already show the right colour;
   - theirs: at least 60% of the matching cells were placed by members of the faction (from
     `pixels`), so nobody protects art they took over or someone else's work;
@@ -127,7 +129,7 @@ same work).
 
 ## Open questions
 
-1. Default numbers: damage ×10, repair ×0.25, max 10,000 cells, 80% finished, 60% theirs, lapse after
+1. Default numbers: damage ×10, repair ×0.25, box at most 200×200 (decided), 80% finished, 60% theirs, lapse after
    24 h under 50%. OK as a start?
 2. Solo artists: protection is per faction; a solo artist can make a one-person faction. Is that
    enough?
