@@ -118,6 +118,7 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/admin/alert", "user.alert", new AllowedMethodsHandler(staffActions::alert, Methods.POST))
                 .addPermGatedPrefixPath("/admin/roles", "user.roles", staffActions::roles)
                 .addPermGatedPrefixPath("/admin/history", "board.history", new AllowedMethodsHandler(staffActions::history, Methods.GET))
+                .addPermGatedPrefixPath("/admin/refused", "reports.view", new AllowedMethodsHandler(staffActions::refused, Methods.GET))
                 .addPermGatedPrefixPath("/admin/pause", "board.pause", new AllowedMethodsHandler(staffActions::pause, Methods.GET, Methods.POST))
                 .addPermGatedPrefixPath("/admin/rollbackRegion", "board.rollback.region", new AllowedMethodsHandler(staffActions::rollbackRegion, Methods.POST))
                 .addPermGatedPrefixPath("/admin/delete", "chat.delete", webHandler::deleteChatMessage)

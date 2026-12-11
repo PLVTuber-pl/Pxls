@@ -1091,6 +1091,11 @@ public class App {
         }
     }
 
+    /** PLVTuber: a place packet refused while the canvas is closed (same columns as placed pixels). */
+    public static void logRefusedPixel(String userName, int x, int y, int color, String action) {
+        pixelLogger.log(Level.INFO, String.format("%s\t%d\t%d\t%d\t%s", userName, x, y, color, action));
+    }
+
     public static void logShadowbannedPixel(int x, int y, int color, String userName, String ip) {
         shadowbannedPixelLogger.info(String.format("%s\t%d\t%d\t%d\t%s", userName, x, y, color, ip));
     }

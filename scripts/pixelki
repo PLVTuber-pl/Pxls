@@ -54,6 +54,9 @@ Pause  (stops placing for every player; administrators can still place)
   pause on [message…]                     pause now; players see the message at once
                                           (none: the default text); again = new message
   pause off                               let everyone place again
+  refused [--limit 50]                    who kept trying to place while the canvas was
+                                          closed (since this pause began), with how steady
+                                          their clicks were (near 0 = script-like)
 
 Chat
   chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]
@@ -382,6 +385,23 @@ const commands = {
       } else {
         console.log(sub === 'off' ? 'Placing is open again.' : `Placing is not paused (canvas state: ${d.state}).`);
       }
+    });
+  },
+
+  async refused(args, flags) {
+    const res = await call('GET', '/admin/refused', { query: flags.limit ? { limit: flags.limit } : {} });
+    print(flags, res, d => {
+      console.log(`Refused place attempts since ${formatTime(d.since)} (canvas ${d.state}): ${d.total} from ${d.accounts} account${d.accounts === 1 ? '' : 's'}.`);
+      if (!d.players.length) return;
+      console.log('');
+      console.log('  account                    tries   first                 last                  median gap  variation');
+      for (const p of d.players) {
+        const gap = p.medianGapMs == null ? '-' : `${(p.medianGapMs / 1000).toFixed(1)} s`;
+        const vari = p.gapVariation == null ? '-' : String(p.gapVariation) + (p.gapVariation < 0.15 ? '  STEADY' : '');
+        console.log(`  ${p.name.padEnd(26)} ${String(p.count).padStart(5)}   ${formatTime(p.first).padEnd(21)} ${formatTime(p.last).padEnd(21)} ${gap.padStart(10)}  ${vari}`);
+      }
+      console.log('');
+      console.log('variation = spread of the gaps between tries; hands are usually above 0.3, STEADY (< 0.15) looks automated.');
     });
   },
 

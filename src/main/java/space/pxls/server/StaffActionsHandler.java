@@ -44,6 +44,9 @@ import static space.pxls.server.ApiTokensHandler.sendJson;
  *   POST /admin/pause   paused (1/0), message?     (board.pause) stop or resume placing for everyone
  *        (administrators with board.event.ignore can still place); the message is shown to
  *        every player at once; blank = the default text
+ *   GET  /admin/refused limit?                     (reports.view) place packets refused while the
+ *        canvas was closed, per account, since the current pause began (count, first/last,
+ *        median gap and its variation: near 0 = steady like a script)
  *   GET  /admin/history x1, y1, x2, y2, seconds?, limit?   (board.history)
  *        every placement in a rectangle, newest first, including painted-over, undone and
  *        rolled-back pixels; seconds 0 or missing = the whole event
@@ -88,6 +91,22 @@ public class StaffActionsHandler {
             delivered++;
         }
         sendJson(exchange, Map.of("username", target.getName(), "delivered", delivered));
+    }
+
+    public void refused(HttpServerExchange exchange) {
+        int limit = 50;
+        String raw = query(exchange, "limit");
+        if (raw != null) {
+            try {
+                limit = Math.max(1, Math.min(500, Integer.parseInt(raw.trim())));
+            } catch (NumberFormatException e) {
+                send(exchange, StatusCodes.BAD_REQUEST, "limit must be a whole number");
+                return;
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>(RefusedPlacements.snapshot(limit));
+        out.put("state", App.getEventWindow().state().name().toLowerCase());
+        sendJson(exchange, out);
     }
 
     public void pause(HttpServerExchange exchange) {

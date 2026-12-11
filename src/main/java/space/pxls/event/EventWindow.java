@@ -132,6 +132,7 @@ public class EventWindow {
     /** Pause (message may be blank: the default is shown) or resume (pause = false). Saved, then told to every client. */
     public synchronized void setPaused(boolean paused, String message, String by) {
         if (paused) {
+            if (pause == null) space.pxls.server.RefusedPlacements.reset();
             String text = message == null || message.isBlank() ? DEFAULT_PAUSE_MESSAGE : message.trim();
             Pause next = new Pause(text, pause != null ? pause.since() : Instant.now(), by);
             kong.unirest.json.JSONObject o = new kong.unirest.json.JSONObject();

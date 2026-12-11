@@ -287,6 +287,7 @@ public class PacketHandler {
         if (user.isBanned()) return;
         if (!user.canPlaceColor(cp.getColor())) return;
         if (!App.getEventWindow().isOpen() && !user.hasPermission("board.event.ignore")) {
+            RefusedPlacements.record(user, cp.getX(), cp.getY(), cp.getColor(), App.getEventWindow().state().name().toLowerCase());
             server.send(channel, new ServerAlert("PLVTuber", App.getEventWindow().closedMessage()));
             return;
         }
