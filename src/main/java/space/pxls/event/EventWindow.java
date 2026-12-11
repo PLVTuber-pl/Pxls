@@ -21,9 +21,13 @@ import java.util.concurrent.TimeUnit;
  *
  * `event.startsAt` / `event.endsAt` (ISO-8601 with offset) fix the window in Pixelki's own
  * config instead; when either is set, the status URL is not read at all.
+ *
+ * Staff can also pause an open canvas (POST /admin/pause) with a message every player sees.
+ * The pause is kept in plvtuber_settings, so it survives restarts, and it only applies while
+ * the window would otherwise be open: before the start and after the end those states win.
  */
 public class EventWindow {
-    public enum State { OPEN, NOT_STARTED, ENDED, NO_EVENT }
+    public enum State { OPEN, PAUSED, NOT_STARTED, ENDED, NO_EVENT }
 
     private record Snapshot(String status, Instant start, Instant end) {}
 
@@ -31,6 +35,14 @@ public class EventWindow {
     private final Instant fixedStart;
     private final Instant fixedEnd;
     private volatile Snapshot snapshot;
+
+    /** Staff pause: when set, placing is stopped while the window would be open. */
+    public record Pause(String message, Instant since, String by) {}
+
+    private static final String PAUSE_KEY = "canvas_pause";
+    public static final int MAX_PAUSE_MESSAGE = 500;
+    public static final String DEFAULT_PAUSE_MESSAGE = "Pixelki są chwilowo wstrzymane. Płótno można oglądać, ale nie da się stawiać pikseli. Wrócimy niedługo!";
+    private volatile Pause pause;
 
     public EventWindow() {
         this.statusUrl = App.getConfig().getString("event.statusUrl").trim();
@@ -59,6 +71,7 @@ public class EventWindow {
     }
 
     public void start() {
+        loadPause();
         if (statusUrl.isEmpty() || isFixed()) return;
         long interval = Math.max(10, App.getConfig().getDuration("event.refreshInterval", TimeUnit.SECONDS)) * 1000;
         new Timer("event-window", true).schedule(new TimerTask() {
@@ -95,6 +108,46 @@ public class EventWindow {
     }
 
     public State state() {
+        State base = baseState();
+        return base == State.OPEN && pause != null ? State.PAUSED : base;
+    }
+
+    private void loadPause() {
+        try {
+            String raw = App.getDatabase().getSetting(PAUSE_KEY);
+            if (raw == null) return;
+            kong.unirest.json.JSONObject o = new kong.unirest.json.JSONObject(raw);
+            pause = new Pause(o.optString("message", DEFAULT_PAUSE_MESSAGE),
+                Instant.ofEpochMilli(o.optLong("since", System.currentTimeMillis())), o.optString("by", null));
+            App.getLogger().info("Canvas is paused (since {}, by {})", pause.since(), pause.by());
+        } catch (Exception e) {
+            App.getLogger().error("Could not read the canvas pause: {}", e.getMessage());
+        }
+    }
+
+    public Pause pause() {
+        return pause;
+    }
+
+    /** Pause (message may be blank: the default is shown) or resume (pause = false). Saved, then told to every client. */
+    public synchronized void setPaused(boolean paused, String message, String by) {
+        if (paused) {
+            String text = message == null || message.isBlank() ? DEFAULT_PAUSE_MESSAGE : message.trim();
+            Pause next = new Pause(text, pause != null ? pause.since() : Instant.now(), by);
+            kong.unirest.json.JSONObject o = new kong.unirest.json.JSONObject();
+            o.put("message", next.message());
+            o.put("since", next.since().toEpochMilli());
+            o.put("by", by);
+            App.getDatabase().setSetting(PAUSE_KEY, o.toString());
+            pause = next;
+        } else {
+            App.getDatabase().setSetting(PAUSE_KEY, null);
+            pause = null;
+        }
+        App.getServer().broadcast(new space.pxls.server.packets.socket.ServerEvent(info()));
+    }
+
+    private State baseState() {
         if (isFixed()) {
             Instant now = Instant.now();
             if (fixedEnd != null && !now.isBefore(fixedEnd)) return State.ENDED;
@@ -112,14 +165,19 @@ public class EventWindow {
     }
 
     /** What /info tells the canvas client, so it can show a countdown or an "ended" banner. */
-    public record Info(String state, String startsAt, String endsAt) {}
+    public record Info(String state, String startsAt, String endsAt, String message, String pausedSince) {}
 
     public Info info() {
         Snapshot s = snapshot;
+        State state = state();
+        Pause p = pause;
+        boolean paused = state == State.PAUSED && p != null;
         return new Info(
-            state().name().toLowerCase(),
+            state.name().toLowerCase(),
             s == null || s.start() == null ? null : s.start().toString(),
-            s == null || s.end() == null ? null : s.end().toString()
+            s == null || s.end() == null ? null : s.end().toString(),
+            paused ? p.message() : null,
+            paused ? p.since().toString() : null
         );
     }
 
@@ -127,11 +185,12 @@ public class EventWindow {
         return state() == State.OPEN;
     }
 
-    /** Polish message shown to someone who tries to place while the canvas is closed. */
+    /** Polish message shown to someone who tries to place while the canvas is closed (HTML: the alert renders it). */
     public String closedMessage() {
         return switch (state()) {
             case NOT_STARTED -> "Pixelki jeszcze się nie zaczęły. Wróć, gdy wystartuje event!";
             case ENDED -> "Pixelki dobiegły końca. Dziękujemy za udział!";
+            case PAUSED -> org.apache.commons.text.StringEscapeUtils.escapeHtml4(pause != null ? pause.message() : DEFAULT_PAUSE_MESSAGE);
             default -> "Płótno jest teraz zamknięte.";
         };
     }

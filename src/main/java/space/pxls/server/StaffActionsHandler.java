@@ -40,6 +40,10 @@ import static space.pxls.server.ApiTokensHandler.sendJson;
  *   POST /admin/rollbackRegion x1, y1, x2, y2, seconds, users?, reason, dry?   (board.rollback.region)
  *        puts a rectangle back the way it was before the last `seconds`, or before the
  *        listed players drew over it, without banning anyone; dry=1 only counts
+ *   GET  /admin/pause                              (board.pause) whether placing is paused, and the message
+ *   POST /admin/pause   paused (1/0), message?     (board.pause) stop or resume placing for everyone
+ *        (administrators with board.event.ignore can still place); the message is shown to
+ *        every player at once; blank = the default text
  *   GET  /admin/history x1, y1, x2, y2, seconds?, limit?   (board.history)
  *        every placement in a rectangle, newest first, including painted-over, undone and
  *        rolled-back pixels; seconds 0 or missing = the whole event
@@ -84,6 +88,41 @@ public class StaffActionsHandler {
             delivered++;
         }
         sendJson(exchange, Map.of("username", target.getName(), "delivered", delivered));
+    }
+
+    public void pause(HttpServerExchange exchange) {
+        User staff = exchange.getAttachment(AuthReader.USER);
+        if (staff == null) {
+            send(exchange, StatusCodes.UNAUTHORIZED, "Not signed in");
+            return;
+        }
+        space.pxls.event.EventWindow window = App.getEventWindow();
+        if (exchange.getRequestMethod().equals(Methods.POST)) {
+            String pausedRaw = form(exchange, "paused");
+            String message = form(exchange, "message");
+            if (pausedRaw == null || !(pausedRaw.equals("1") || pausedRaw.equals("0") || pausedRaw.equalsIgnoreCase("true") || pausedRaw.equalsIgnoreCase("false"))) {
+                send(exchange, StatusCodes.BAD_REQUEST, "paused must be 1 or 0");
+                return;
+            }
+            boolean paused = pausedRaw.equals("1") || pausedRaw.equalsIgnoreCase("true");
+            if (message != null && message.length() > space.pxls.event.EventWindow.MAX_PAUSE_MESSAGE) {
+                send(exchange, StatusCodes.BAD_REQUEST, "message is longer than " + space.pxls.event.EventWindow.MAX_PAUSE_MESSAGE + " characters");
+                return;
+            }
+            window.setPaused(paused, message, staff.getName());
+            App.getDatabase().insertAdminLog(staff.getId(), paused
+                ? "Paused the canvas: " + window.pause().message()
+                : "Resumed the canvas");
+        }
+        space.pxls.event.EventWindow.Pause p = window.pause();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("paused", p != null);
+        out.put("state", window.state().name().toLowerCase());
+        out.put("message", p == null ? null : p.message());
+        out.put("since", p == null ? null : p.since().toString());
+        out.put("by", p == null ? null : p.by());
+        out.put("defaultMessage", space.pxls.event.EventWindow.DEFAULT_PAUSE_MESSAGE);
+        sendJson(exchange, out);
     }
 
     /** Biggest box one region rollback may touch (a 200x200 square). */

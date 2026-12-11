@@ -49,6 +49,12 @@ Canvas  (no ban: puts a box of the canvas back the way it was)
                                           (e.g. 2h), or only those by --by; without --yes
                                           it only shows what would change
 
+Pause  (stops placing for every player; administrators can still place)
+  pause                                   show whether placing is paused, and the message
+  pause on [message…]                     pause now; players see the message at once
+                                          (none: the default text); again = new message
+  pause off                               let everyone place again
+
 Chat
   chatban <nick> <duration|perma> <reason…> [--purge <n|all>] [--announce]
   unchatban <nick> <reason…>
@@ -359,6 +365,22 @@ const commands = {
         if (d.pixels) console.log('Nothing changed yet. Add --yes to do it.');
       } else {
         console.log(`Reverted ${d.pixels} pixel${d.pixels === 1 ? '' : 's'} in ${box} (${who}). Nobody was banned.`);
+      }
+    });
+  },
+
+  async pause(args, flags) {
+    const sub = args[0];
+    if (sub && sub !== 'on' && sub !== 'off') fail('pause [on [message…] | off]');
+    const res = sub
+      ? await call('POST', '/admin/pause', { form: { paused: sub === 'on' ? 1 : 0, message: args.slice(1).join(' ') } })
+      : await call('GET', '/admin/pause');
+    print(flags, res, d => {
+      if (d.paused) {
+        console.log(`Placing is PAUSED since ${formatTime(Date.parse(d.since))} (by ${d.by || '?'}).`);
+        console.log(`Players see: ${d.message}`);
+      } else {
+        console.log(sub === 'off' ? 'Placing is open again.' : `Placing is not paused (canvas state: ${d.state}).`);
       }
     });
   },

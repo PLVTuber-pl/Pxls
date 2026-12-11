@@ -629,6 +629,25 @@ public class Database {
      * whole history. Returns at most {@code limit + 1} rows so the caller can tell the list was cut.
      * Uses the (x, y) index, so a small box stays cheap however long the canvas has run.
      */
+    /** PLVTuber: a value from plvtuber_settings, or null. */
+    public String getSetting(String key) {
+        return jdbi.withHandle(handle -> handle.select("SELECT value FROM plvtuber_settings WHERE key = :key")
+            .bind("key", key).mapTo(String.class).findOne().orElse(null));
+    }
+
+    /** PLVTuber: set (value != null) or remove (value == null) a plvtuber_settings entry. */
+    public void setSetting(String key, String value) {
+        jdbi.useHandle(handle -> {
+            if (value == null) {
+                handle.createUpdate("DELETE FROM plvtuber_settings WHERE key = :key").bind("key", key).execute();
+            } else {
+                handle.createUpdate("INSERT INTO plvtuber_settings (key, value) VALUES (:key, :value)"
+                        + " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+                    .bind("key", key).bind("value", value).execute();
+            }
+        });
+    }
+
     public List<DBAreaPixel> getAreaHistory(int x1, int y1, int x2, int y2, int fromSeconds, int limit) {
         return jdbi.withHandle(handle -> {
             var select = handle.select("SELECT p.id, p.x, p.y, p.color, p.time, COALESCE(p.who, 0) AS who,"
