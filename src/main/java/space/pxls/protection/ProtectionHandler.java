@@ -37,14 +37,15 @@ import java.util.regex.Pattern;
  *                                    size allows) and change wait
  * Owner or officer of the faction (faction.edit):
  *   POST /protection/faction/{fid}   {template: code of a template on the faction's list
- *                                    (FactionTemplates), name, replace: work id or none}
+ *                                    (FactionTemplates), name, replace: work id or none,
+ *                                    cutOverlap: true = leave out the pixels on other works}
  *                                    protect in a free place, or instead of that work
  *   POST /protection/faction/{fid}/check   the same, only checks
  *   POST /protection/faction/{fid}/remove  {id}  ends a protection (starts the change wait)
  *   POST /protection/faction/{fid}/reactivate  {id}  a lapsed work back on after repair
  * Staff (protection.manage):
- *   POST /admin/protection/assign    {faction, x1,y1,x2,y2, onlyMembers, name, force, replace}
- *                                    or {faction, template, name, force, replace}; the
+ *   POST /admin/protection/assign    {faction, x1,y1,x2,y2, onlyMembers, name, force, replace, cutOverlap}
+ *                                    or {faction, template, name, force, replace, cutOverlap}; the
  *                                    allowance holds for staff too (force skips the other checks)
  *   POST /admin/protection/remove    {id, note}
  *   POST /admin/protection/note      {id, note}
@@ -208,9 +209,17 @@ public class ProtectionHandler {
         try {
             pm.checkSlot(f, replace);
             ReferenceBuilder.Reference ref = ReferenceBuilder.fromTemplate(tpl.get());
+            // authorship is judged on the whole art, protection on what is left after the cut
             pm.checkTemplateOwner(f, tpl.get(), ref);
+            int cut = 0;
+            if (bool(body, "cutOverlap")) {
+                ProtectionManager.Cut c = pm.cutOverlap(ref, replace);
+                ref = c.ref();
+                cut = c.removed();
+            }
             ProtectionManager.Check check = pm.check(f.getId(), ref, false, replace);
             Map<String, Object> out = checkBody(ref, check);
+            out.put("cut", cut);
             out.put("waitSeconds", wait);
             if (!dryRun) {
                 int id = pm.protect(f.getId(), replace, name, ref, "template", code, user.getId(), false, null);
@@ -311,12 +320,19 @@ public class ProtectionHandler {
                 defaultName = f.getName();
                 code = null;
             }
+            int cut = 0;
+            if (bool(body, "cutOverlap")) {
+                ProtectionManager.Cut c = pm.cutOverlap(ref, replace);
+                ref = c.ref();
+                cut = c.removed();
+            }
             ProtectionManager.Check check = pm.check(f.getId(), ref, force, replace);
             if (force) {
                 ProtectionManager.Work overlap = pm.overlapping(ref, replace);
                 if (overlap != null) throw new ProtectionManager.Refused("Nachodzi na chronioną pracę \"" + overlap.row.name() + "\". Najpierw ją zmień albo usuń.");
             }
             Map<String, Object> out = checkBody(ref, check);
+            out.put("cut", cut);
             if (!dryRun) {
                 String name = cleanName(string(body, "name"), defaultName);
                 String note = string(body, "note");

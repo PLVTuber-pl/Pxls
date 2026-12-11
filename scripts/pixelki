@@ -71,6 +71,8 @@ Protected works  (1 per faction + 1 per 10 members; see docs/protected-works.md)
   protect assign <faction> --template <code|#tpl link> [--name <name…>]
   protect assign … --replace <id>         instead of that work of the faction (needed
                                           when it has as many works as its size allows)
+  protect assign … --cut                  leave out the pixels that lie on other protected
+                                          works and protect the rest
   protect … --force                       skip the size/finished/owner checks (staff;
                                           the allowance still holds)
   protect remove <id> [note…]             end a protection
@@ -169,7 +171,7 @@ function parseArgs(argv) {
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all' || a === '--yes' || a === '--pixels' || a === '--force' || a === '--only-members') flags[a.slice(2)] = true;
+    if (a === '--json' || a === '--closed' || a === '--announce' || a === '--all' || a === '--yes' || a === '--pixels' || a === '--force' || a === '--only-members' || a === '--cut') flags[a.slice(2)] = true;
     else if (a === '--rollback' || a === '--purge' || a === '--by' || a === '--since' || a === '--limit' || a === '--outcome' || a === '--reply' || a === '--name' || a === '--template' || a === '--note' || a === '--replace') flags[a.slice(2)] = argv[++i];
     else rest.push(a);
   }
@@ -469,6 +471,7 @@ const commands = {
       need(args, 2, 'protect assign <faction> (<x1> <y1> <x2> <y2> | --template <code>) [--only-members] [--name <name>] [--force] [--yes]');
       const body = { faction: args[1], force: !!flags.force, onlyMembers: !!flags['only-members'], name: flags.name, note: flags.note, dryRun: !flags.yes };
       if (flags.replace) body.replace = +flags.replace;
+      if (flags.cut) body.cutOverlap = true;
       if (flags.template) body.template = flags.template;
       else {
         need(args, 6, 'protect assign <faction> <x1> <y1> <x2> <y2> [--only-members] [--yes]');
@@ -476,7 +479,7 @@ const commands = {
       }
       const res = await call('POST', '/admin/protection/assign', { json: body });
       return print(flags, res, d => {
-        console.log(`${flags.yes ? 'Protected' : 'Would protect'}: ${d.width}×${d.height} at ${d.x},${d.y}, ${d.cells} pixels; ${pct(d.finished)} right on the canvas, ${pct(d.byMembersShare)} of those by members.`);
+        console.log(`${flags.yes ? 'Protected' : 'Would protect'}: ${d.width}×${d.height} at ${d.x},${d.y}, ${d.cells} pixels; ${pct(d.finished)} right on the canvas, ${pct(d.byMembersShare)} of those by members.${d.cut ? ` ${d.cut} pixels on other works left out.` : ''}`);
         if (flags.yes) console.log(`Work id ${d.id}${flags.replace ? `, instead of ${flags.replace}` : ''}.`);
         else console.log('Nothing changed. Add --yes to protect it.');
       });

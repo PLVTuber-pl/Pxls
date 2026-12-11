@@ -471,7 +471,8 @@ public final class ProtectionManager {
         Work overlap = overlapping(ref, replacing);
         if (overlap != null) {
             String tag = FactionManager.getInstance().getByID(overlap.row.fid()).map(Faction::getTag).orElse("?");
-            throw new Refused(String.format("Praca nachodzi na chronioną pracę \"%s\" frakcji [%s].", overlap.row.name(), tag));
+            throw new Refused(String.format("Praca nachodzi na chronioną pracę \"%s\" frakcji [%s]. " +
+                "Zaznacz \"Wytnij części leżące na innych chronionych pracach\", żeby chronić resztę.", overlap.row.name(), tag));
         }
         return result;
     }
@@ -547,6 +548,38 @@ public final class ProtectionManager {
             }
         }
         return null;
+    }
+
+    /** A reference with the cells that lie on other active works taken out, and how many were. */
+    public record Cut(ReferenceBuilder.Reference ref, int removed) {}
+
+    /**
+     * "Fill the space" option (2026-12-11): the template's pixels that lie on another active
+     * protected work (ignoring = the work being replaced or re-activated) become "not part", so
+     * the rest can be protected around it. The box stays the template's box.
+     */
+    public Cut cutOverlap(ReferenceBuilder.Reference ref, Integer ignoring) throws Refused {
+        int[] g = grid;
+        int cw = App.getWidth();
+        byte[] cells = ref.cells().clone();
+        int removed = 0;
+        for (int cy = 0; cy < ref.height(); cy++) {
+            for (int cx = 0; cx < ref.width(); cx++) {
+                int i = cy * ref.width() + cx;
+                if ((cells[i] & 0xFF) == ReferenceBuilder.NONE) continue;
+                int x = ref.x() + cx, y = ref.y() + cy;
+                if (x < 0 || y < 0 || x >= cw || y >= App.getHeight()) continue;
+                int id = g[y * cw + x];
+                if (id == 0 || (ignoring != null && id == ignoring)) continue;
+                Work w = works.get(id);
+                if (w == null || !w.active()) continue;
+                cells[i] = (byte) ReferenceBuilder.NONE;
+                removed++;
+            }
+        }
+        ReferenceBuilder.Reference out = new ReferenceBuilder.Reference(ref.x(), ref.y(), ref.width(), ref.height(), cells);
+        if (removed > 0 && out.count() == 0) throw new Refused("Cała praca leży na innych chronionych pracach, po wycięciu nic nie zostaje.");
+        return new Cut(out, removed);
     }
 
     /** Seconds until the faction may change its work again (0 = now). */

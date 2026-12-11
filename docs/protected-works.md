@@ -225,3 +225,13 @@ to let bigger factions protect more works:
 API: `GET /protection/faction/{fid}` returns `works[]`, `members`, `allowance`; protect/check take
 `replace`; remove/reactivate take `{id}`. `GET /templates` factions carry `works[]`, `allowance`,
 `membersPerExtraWork`. Tested on a local stack (12 IP players).
+
+## Filling the space around another work (2026-12-11)
+
+A player asked about protecting a template whose pixels lie partly on another protected work.
+Option `cutOverlap` (checkbox "Wytnij części leżące na innych chronionych pracach" in the
+template panel, profile window and MOD panel; CLI `protect assign … --cut`): the template's cells
+on other active works become "not part" and the rest is protected, so a work can fill the space
+around another. Authorship (older-copy check) is judged on the whole template, "finished" and
+the lapse condition on what is left. The overlap refusal message points to the option. Tested
+locally: 2,091-pixel template around a 441-pixel work, 441 cut, 1,650 protected.
