@@ -34,7 +34,14 @@ public final class ReferenceBuilder {
 
     private ReferenceBuilder() {}
 
-    /** The template as it lies on the canvas: scaled to its width, colours snapped to the palette. */
+    /**
+     * The template as players see it on the canvas. This mirrors the downscaling shader in
+     * pxls-web public/include/template.js exactly: each canvas cell averages up to 16×16 samples of
+     * its part of the image (fully transparent samples skipped), then nearestCustom snaps the
+     * average to the palette with diffCustom and unconverted keeps only exact palette colours.
+     * Sampling one pixel per cell with another colour formula disagreed with what players paint
+     * on most scaled-down templates.
+     */
     public static Reference fromTemplate(Database.PublicTemplate t) throws Invalid {
         byte[] png = App.getDatabase().getPublicTemplateImage(t.id).orElseThrow(() -> new Invalid("Szablon nie ma obrazka."));
         BufferedImage img;
@@ -45,42 +52,95 @@ public final class ReferenceBuilder {
         }
         if (img == null) throw new Invalid("Nie udało się odczytać obrazka szablonu.");
         int imgW = img.getWidth(), imgH = img.getHeight();
-        int w = t.width > 0 ? t.width : imgW;
-        int h = Math.max(1, (int) Math.round(imgH * (w / (double) imgW)));
+        // getDisplayWidth / getDisplayHeight
+        int w = (int) Math.round(t.width >= 0 ? t.width : imgW);
+        int h = (int) Math.round(w * (imgH / (double) imgW));
+        if (w < 1 || h < 1) throw new Invalid("Szablon ma zerowy rozmiar.");
         if (w > 2000 || h > 2000) throw new Invalid("Szablon jest za duży.");
+        int[] argb = img.getRGB(0, 0, imgW, imgH, null, 0, imgW);
 
         List<Color> palette = App.getPalette().getColors();
-        int[][] rgb = new int[palette.size()][3];
+        double[][] pal = new double[palette.size()][];
+        double[][] palCustom = new double[palette.size()][];
         for (int i = 0; i < palette.size(); i++) {
             int v = Integer.parseInt(palette.get(i).getValue(), 16);
-            rgb[i] = new int[]{(v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF};
+            pal[i] = new double[]{((v >> 16) & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, (v & 0xFF) / 255.0};
+            palCustom[i] = custom(pal[i]);
         }
+        boolean convert = !"unconverted".equals(t.convertMode);
+
+        // u_SampleSize, u_TexelSize; the texture is uploaded with UNPACK_FLIP_Y, so v runs bottom-up
+        double ratioX = Math.max(1, imgW / (double) w), ratioY = Math.max(1, imgH / (double) h);
+        double nX = Math.min(ratioX, MAX_SAMPLE), nY = Math.min(ratioY, MAX_SAMPLE);
+        double texelX = 1.0 / w, texelY = 1.0 / h;
+        double stepX = texelX / nX, stepY = texelY / nY;
+
         byte[] cells = new byte[w * h];
         for (int cy = 0; cy < h; cy++) {
-            int sy = Math.min(imgH - 1, (int) ((cy + 0.5) * imgH / h));
+            double originV = (1 - (cy + 0.5) / h) - stepY * (nY / 2 - 0.5);
             for (int cx = 0; cx < w; cx++) {
-                int sx = Math.min(imgW - 1, (int) ((cx + 0.5) * imgW / w));
-                int argb = img.getRGB(sx, sy);
-                int a = (argb >>> 24) & 0xFF;
-                if (a < 128) {
+                double originU = (cx + 0.5) / w - stepX * (nX / 2 - 0.5);
+                double r = 0, g = 0, b = 0;
+                int count = 0;
+                for (int sx = 0; sx < MAX_SAMPLE && sx < ratioX; sx++) {
+                    double u = originU + stepX * sx;
+                    int px = clamp((int) Math.floor(u * imgW), imgW);
+                    for (int sy = 0; sy < MAX_SAMPLE && sy < ratioY; sy++) {
+                        double v = originV + stepY * sy;
+                        int py = imgH - 1 - clamp((int) Math.floor(v * imgH), imgH);
+                        int s = argb[py * imgW + px];
+                        int a = (s >>> 24) & 0xFF;
+                        // pxlsfiddle keeps scale data in the top-left pixel's alpha
+                        if (sx == 0 && sy == 0 && u < texelX && (1 - v) < texelY && a != 255) continue;
+                        if (a == 0) continue;
+                        r += ((s >> 16) & 0xFF) / 255.0;
+                        g += ((s >> 8) & 0xFF) / 255.0;
+                        b += (s & 0xFF) / 255.0;
+                        count++;
+                    }
+                }
+                if (count == 0) {
                     cells[cy * w + cx] = (byte) NONE;
                     continue;
                 }
-                int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
-                int best = 0;
-                long bestD = Long.MAX_VALUE;
-                for (int i = 0; i < rgb.length; i++) {
-                    long dr = r - rgb[i][0], dg = g - rgb[i][1], db = b - rgb[i][2];
-                    long d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
-                    if (d < bestD) {
-                        bestD = d;
-                        best = i;
+                double[] col = {r / count, g / count, b / count};
+                int best = NONE;
+                if (convert) {
+                    double[] c = custom(col);
+                    double bestD = Double.MAX_VALUE;
+                    for (int i = 0; i < pal.length; i++) {
+                        double d0 = c[0] - palCustom[i][0], d1 = c[1] - palCustom[i][1], d2 = c[2] - palCustom[i][2];
+                        double d = d0 * d0 + d1 * d1 + d2 * d2;
+                        if (d < bestD) {
+                            bestD = d;
+                            best = i;
+                        }
+                    }
+                } else {
+                    for (int i = 0; i < pal.length; i++) {
+                        if (Math.abs(pal[i][0] - col[0]) < EPSILON && Math.abs(pal[i][1] - col[1]) < EPSILON && Math.abs(pal[i][2] - col[2]) < EPSILON) {
+                            best = i;
+                            break;
+                        }
                     }
                 }
-                cells[cy * w + cx] = (byte) best;
+                cells[cy * w + cx] = (byte) best; // an off-palette colour (unconverted) is not part of the work
             }
         }
         return trim(new Reference(t.x, t.y, w, h, cells));
+    }
+
+    private static final int MAX_SAMPLE = 16;
+    private static final double EPSILON = 1.0 / 128.0;
+
+    /** rgb2Custom: brightness, red/green-ness, blue/yellow-ness. */
+    private static double[] custom(double[] rgb) {
+        double lr = rgb[0] * 0.299, lg = rgb[1] * 0.587, lb = rgb[2] * 0.114;
+        return new double[]{Math.sqrt(lr * lr + lg * lg + lb * lb), rgb[0] - rgb[1], rgb[2] - (rgb[0] + rgb[1]) / 2};
+    }
+
+    private static int clamp(int v, int size) {
+        return v < 0 ? 0 : Math.min(size - 1, v);
     }
 
     /**
