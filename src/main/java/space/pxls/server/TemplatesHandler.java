@@ -144,7 +144,83 @@ public class TemplatesHandler {
             }
         }
         body.put("mine", mine);
+        body.put("factions", user == null ? List.of() : factionLists(user));
         sendJson(exchange, StatusCodes.OK, body);
+    }
+
+    // --- PLVTuber: faction template lists (see FactionTemplates) ---------------------------------
+
+    /** One faction's list as the Templates panel shows it. */
+    record FactionTemplateView(TemplateView template, String addedBy, long addedAt, boolean canRemove, boolean isProtected) {}
+
+    record FactionList(int id, String name, String tag, int color, boolean canManage, int max,
+                       String protectedCode, List<FactionTemplateView> templates) {}
+
+    private static List<FactionList> factionLists(User user) {
+        List<FactionList> out = new ArrayList<>();
+        for (space.pxls.data.DBFaction f : App.getDatabase().getFactionsForUID(user.getId())) {
+            boolean manage = space.pxls.user.FactionRoster.canManage(f.id, user.getId());
+            space.pxls.protection.ProtectionManager.Work work = space.pxls.protection.ProtectionManager.get().workOf(f.id);
+            String protectedCode = work == null ? null : work.row.templateCode();
+            List<FactionTemplateView> views = new ArrayList<>();
+            for (space.pxls.user.FactionTemplates.Entry e : space.pxls.user.FactionTemplates.of(f.id)) {
+                Optional<Database.PublicTemplate> t = App.getDatabase().getPublicTemplate(e.templateId());
+                if (t.isEmpty()) continue;
+                views.add(new FactionTemplateView(new TemplateView(t.get(), false), e.addedByName(), e.addedAt(),
+                    manage || e.addedBy() == user.getId(), e.code().equals(protectedCode)));
+            }
+            out.add(new FactionList(f.id, f.name, f.tag, f.color, manage, space.pxls.user.FactionTemplates.MAX_PER_FACTION, protectedCode, views));
+        }
+        return out;
+    }
+
+    /**
+     * POST /templates/{code}/faction  JSON fid, add (true = add to the faction's list, false =
+     * take it off). Any member adds; whoever added it, the owner and officers take it off.
+     */
+    public void faction(HttpServerExchange exchange) {
+        User user = exchange.getAttachment(AuthReader.USER);
+        JsonObject body = jsonBody(exchange);
+        Optional<Database.PublicTemplate> found = byPathCode(exchange);
+        Integer fid = body == null ? null : integer(body, "fid");
+        if (user == null || fid == null) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Brak frakcji.");
+            return;
+        }
+        if (found.isEmpty() || !ACTIVE.equals(found.get().status)) {
+            send(exchange, StatusCodes.NOT_FOUND, "Ten szablon nie istnieje albo został usunięty.");
+            return;
+        }
+        if (space.pxls.user.FactionRoster.roleOf(fid, user.getId()).isEmpty()) {
+            send(exchange, StatusCodes.FORBIDDEN, "Nie należysz do tej frakcji.");
+            return;
+        }
+        if (user.isBanned()) {
+            send(exchange, StatusCodes.FORBIDDEN, "Masz bana.");
+            return;
+        }
+        Database.PublicTemplate t = found.get();
+        boolean add = !"false".equals(string(body, "add"));
+        if (add) {
+            if (space.pxls.user.FactionTemplates.find(fid, t.id).isEmpty()
+                && space.pxls.user.FactionTemplates.count(fid) >= space.pxls.user.FactionTemplates.MAX_PER_FACTION) {
+                send(exchange, StatusCodes.BAD_REQUEST, "Frakcja ma już " + space.pxls.user.FactionTemplates.MAX_PER_FACTION + " szablonów. Usuń któryś z listy, żeby dodać nowy.");
+                return;
+            }
+            space.pxls.user.FactionTemplates.add(fid, t.id, user.getId());
+        } else {
+            Optional<space.pxls.user.FactionTemplates.Entry> entry = space.pxls.user.FactionTemplates.find(fid, t.id);
+            if (entry.isEmpty()) {
+                send(exchange, StatusCodes.NOT_FOUND, "Tego szablonu nie ma na liście frakcji.");
+                return;
+            }
+            if (entry.get().addedBy() != user.getId() && !space.pxls.user.FactionRoster.canManage(fid, user.getId())) {
+                send(exchange, StatusCodes.FORBIDDEN, "Szablon z listy usuwa osoba, która go dodała, właściciel albo oficer frakcji.");
+                return;
+            }
+            space.pxls.user.FactionTemplates.remove(fid, t.id);
+        }
+        sendJson(exchange, StatusCodes.OK, Map.of("factions", factionLists(user)));
     }
 
     public void get(HttpServerExchange exchange) {

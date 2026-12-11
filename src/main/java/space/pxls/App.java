@@ -102,6 +102,7 @@ public class App {
         eventWindow.start();
         // PLVTuber: faction join requests/officers, then protected works (needs the board and factions)
         space.pxls.user.FactionRoster.init();
+        space.pxls.user.FactionTemplates.init();
         space.pxls.protection.ProtectionManager.get().start();
         space.pxls.filter.WordRules.get().start();
         space.pxls.user.LockstepDetector.start();

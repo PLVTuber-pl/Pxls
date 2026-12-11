@@ -183,3 +183,16 @@ Rollout (keep the canvas paused until done):
    --only-members` (shows what it would protect), then the same with `--yes`. Works over
    200×200 need `--force` or a smaller box.
 3. `pixelki protect` to review, then unpause.
+
+## Faction template lists (added 2026-12-11)
+
+Each faction has a shared template list (`faction_template`, `FactionTemplates.java`, max 20).
+Any member adds a #tpl template with `POST /templates/{code}/faction {fid, add:true}` (the
+"Dodaj do [TAG]" button in the canvas Templates panel); the person who added it, the owner or
+an officer removes it (`add:false`). `GET /templates` returns `factions` with each list. The list is
+visible only to members. A deleted or taken-down template drops out of it.
+
+The protected work must come from this list: `POST /protection/faction/{fid}` and `/check` refuse a
+template that is not on it. Managers press "Chroń tę pracę" on a list entry (Templates panel) or pick
+it in the profile dialog. `/check` also returns `waitSeconds`, so the dialogs show the change wait
+before the click. Staff assignment (`/admin/protection`, `pixelki protect assign`) is unchanged.

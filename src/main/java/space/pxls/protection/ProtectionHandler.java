@@ -34,7 +34,8 @@ import java.util.regex.Pattern;
  *                                    cell, 255 = not part)
  *   GET  /protection/{id}/damage     recent damage (who, where), for its faction and staff
  * Owner or officer of the faction (faction.edit):
- *   POST /protection/faction/{fid}   {template: code or #tpl link, name}  protect / replace
+ *   POST /protection/faction/{fid}   {template: code of a template on the faction's list
+ *                                    (FactionTemplates), name}  protect / replace
  *   POST /protection/faction/{fid}/check   the same, only checks
  *   POST /protection/faction/{fid}/remove  ends the protection (starts the change wait)
  *   POST /protection/faction/{fid}/reactivate  a lapsed work back on after repair
@@ -168,12 +169,17 @@ public class ProtectionHandler {
         JsonObject body = jsonBody(exchange);
         String code = templateCode(body == null ? null : string(body, "template"));
         if (code == null) {
-            send(exchange, StatusCodes.BAD_REQUEST, "Wklej link do udostępnionego szablonu (z \"#tpl=\").");
+            send(exchange, StatusCodes.BAD_REQUEST, "Wybierz szablon z listy szablonów frakcji.");
             return;
         }
         Optional<Database.PublicTemplate> tpl = App.getDatabase().getPublicTemplateByCode(code);
         if (tpl.isEmpty() || !"active".equals(tpl.get().status)) {
             send(exchange, StatusCodes.BAD_REQUEST, "Nie znaleziono tego szablonu.");
+            return;
+        }
+        // the protected work is chosen from the faction's own template list
+        if (space.pxls.user.FactionTemplates.find(f.getId(), tpl.get().id).isEmpty()) {
+            send(exchange, StatusCodes.BAD_REQUEST, "Najpierw dodaj ten szablon do listy szablonów frakcji (panel Szablony na płótnie).");
             return;
         }
         ProtectionManager pm = ProtectionManager.get();
@@ -187,6 +193,7 @@ public class ProtectionHandler {
             ReferenceBuilder.Reference ref = ReferenceBuilder.fromTemplate(tpl.get());
             ProtectionManager.Check check = pm.check(f.getId(), ref, false, f.getId());
             Map<String, Object> out = checkBody(ref, check);
+            out.put("waitSeconds", wait);
             if (!dryRun) {
                 int id = pm.protect(f.getId(), name, ref, "template", code, user.getId(), false, null);
                 out.put("id", id);
