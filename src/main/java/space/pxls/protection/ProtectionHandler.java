@@ -33,15 +33,19 @@ import java.util.regex.Pattern;
  *   GET  /protection/{id}            one work with its reference (base64, palette index per
  *                                    cell, 255 = not part)
  *   GET  /protection/{id}/damage     recent damage (who, where), for its faction and staff
+ *   GET  /protection/faction/{fid}   the faction's works, its allowance (how many works its
+ *                                    size allows) and change wait
  * Owner or officer of the faction (faction.edit):
  *   POST /protection/faction/{fid}   {template: code of a template on the faction's list
- *                                    (FactionTemplates), name}  protect / replace
+ *                                    (FactionTemplates), name, replace: work id or none}
+ *                                    protect in a free place, or instead of that work
  *   POST /protection/faction/{fid}/check   the same, only checks
- *   POST /protection/faction/{fid}/remove  ends the protection (starts the change wait)
- *   POST /protection/faction/{fid}/reactivate  a lapsed work back on after repair
+ *   POST /protection/faction/{fid}/remove  {id}  ends a protection (starts the change wait)
+ *   POST /protection/faction/{fid}/reactivate  {id}  a lapsed work back on after repair
  * Staff (protection.manage):
- *   POST /admin/protection/assign    {faction, x1,y1,x2,y2, onlyMembers, name, force}
- *                                    or {faction, template, name, force}
+ *   POST /admin/protection/assign    {faction, x1,y1,x2,y2, onlyMembers, name, force, replace}
+ *                                    or {faction, template, name, force, replace}; the
+ *                                    allowance holds for staff too (force skips the other checks)
  *   POST /admin/protection/remove    {id, note}
  *   POST /admin/protection/note      {id, note}
  *   POST /admin/protection/liftWait  {faction}
@@ -83,6 +87,9 @@ public class ProtectionHandler {
         r.put("minByMembers", ProtectionManager.minByMembers());
         r.put("memberAgeSeconds", ProtectionManager.memberAgeSeconds());
         r.put("changeWaitSeconds", ProtectionManager.changeWaitSeconds());
+        r.put("worksBase", ProtectionManager.worksBase());
+        r.put("membersPerExtraWork", ProtectionManager.membersPerExtraWork());
+        r.put("overLimitAfterSeconds", ProtectionManager.overLimitAfterSeconds());
         r.put("lapseBelow", ProtectionManager.lapseBelow());
         r.put("lapseAfterSeconds", ProtectionManager.lapseAfterSeconds());
         return r;
@@ -144,10 +151,18 @@ public class ProtectionHandler {
             return;
         }
         ProtectionManager pm = ProtectionManager.get();
-        ProtectionManager.Work w = pm.workOf(f.getId());
+        List<Map<String, Object>> works = new ArrayList<>();
+        for (ProtectionManager.Work w : pm.worksOf(f.getId())) {
+            Map<String, Object> one = new LinkedHashMap<>();
+            one.put("work", pm.summary(w));
+            one.put("lowSince", w.lowSince == null ? null : w.lowSince.toEpochMilli());
+            works.add(one);
+        }
+        int established = pm.establishedMembers(f.getId());
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("work", w == null ? null : pm.summary(w));
-        body.put("lowSince", w == null || w.lowSince == null ? null : w.lowSince.toEpochMilli());
+        body.put("works", works);
+        body.put("members", established);
+        body.put("allowance", ProtectionManager.allowanceFor(established));
         body.put("waitSeconds", pm.waitSeconds(f.getId()));
         body.put("canManage", user != null && FactionRoster.canManage(f.getId(), user.getId()));
         body.put("rules", rules());
@@ -185,18 +200,20 @@ public class ProtectionHandler {
         ProtectionManager pm = ProtectionManager.get();
         long wait = pm.waitSeconds(f.getId());
         if (!dryRun && wait > 0) {
-            send(exchange, StatusCodes.BAD_REQUEST, String.format("Chronioną pracę można zmienić za %s.", duration(wait)));
+            send(exchange, StatusCodes.BAD_REQUEST, String.format("Chronione prace można zmienić za %s.", duration(wait)));
             return;
         }
+        Integer replace = body == null ? null : integer(body, "replace");
         String name = cleanName(body == null ? null : string(body, "name"), tpl.get().title);
         try {
+            pm.checkSlot(f, replace);
             ReferenceBuilder.Reference ref = ReferenceBuilder.fromTemplate(tpl.get());
             pm.checkTemplateOwner(f, tpl.get(), ref);
-            ProtectionManager.Check check = pm.check(f.getId(), ref, false, f.getId());
+            ProtectionManager.Check check = pm.check(f.getId(), ref, false, replace);
             Map<String, Object> out = checkBody(ref, check);
             out.put("waitSeconds", wait);
             if (!dryRun) {
-                int id = pm.protect(f.getId(), name, ref, "template", code, user.getId(), false, null);
+                int id = pm.protect(f.getId(), replace, name, ref, "template", code, user.getId(), false, null);
                 out.put("id", id);
                 App.getLogger().info("Protection: {} protected \"{}\" for [{}] ({}x{} at {},{})",
                     user.getName(), name, f.getTag(), ref.width(), ref.height(), ref.x(), ref.y());
@@ -212,9 +229,14 @@ public class ProtectionHandler {
         User user = exchange.getAttachment(AuthReader.USER);
         Faction f = managedFaction(exchange, user);
         if (f == null) return;
-        ProtectionManager.Work w = ProtectionManager.get().workOf(f.getId());
+        ProtectionManager.Work w = factionWork(exchange, f);
         if (w == null) {
-            send(exchange, StatusCodes.BAD_REQUEST, "Ta frakcja nie ma chronionej pracy.");
+            send(exchange, StatusCodes.BAD_REQUEST, "Ta frakcja nie ma takiej chronionej pracy.");
+            return;
+        }
+        long wait = ProtectionManager.get().waitSeconds(f.getId());
+        if (wait > 0) {
+            send(exchange, StatusCodes.BAD_REQUEST, String.format("Chronione prace można zmienić za %s.", duration(wait)));
             return;
         }
         ProtectionManager.get().unprotect(w.row.id(), user.getId(), false);
@@ -225,9 +247,9 @@ public class ProtectionHandler {
         User user = exchange.getAttachment(AuthReader.USER);
         Faction f = managedFaction(exchange, user);
         if (f == null) return;
-        ProtectionManager.Work w = ProtectionManager.get().workOf(f.getId());
+        ProtectionManager.Work w = factionWork(exchange, f);
         if (w == null || w.active()) {
-            send(exchange, StatusCodes.BAD_REQUEST, "Ta frakcja nie ma wygasłej pracy.");
+            send(exchange, StatusCodes.BAD_REQUEST, "Ta frakcja nie ma takiej wygasłej pracy.");
             return;
         }
         try {
@@ -254,8 +276,10 @@ public class ProtectionHandler {
         }
         boolean force = bool(body, "force");
         boolean dryRun = bool(body, "dryRun");
+        Integer replace = integer(body, "replace");
         ProtectionManager pm = ProtectionManager.get();
         try {
+            pm.checkSlot(f, replace);
             ReferenceBuilder.Reference ref;
             String source;
             String code = templateCode(string(body, "template"));
@@ -287,20 +311,21 @@ public class ProtectionHandler {
                 defaultName = f.getName();
                 code = null;
             }
-            ProtectionManager.Check check = pm.check(f.getId(), ref, force, f.getId());
+            ProtectionManager.Check check = pm.check(f.getId(), ref, force, replace);
             if (force) {
-                ProtectionManager.Work overlap = pm.overlapping(ref, f.getId());
+                ProtectionManager.Work overlap = pm.overlapping(ref, replace);
                 if (overlap != null) throw new ProtectionManager.Refused("Nachodzi na chronioną pracę \"" + overlap.row.name() + "\". Najpierw ją zmień albo usuń.");
             }
             Map<String, Object> out = checkBody(ref, check);
             if (!dryRun) {
                 String name = cleanName(string(body, "name"), defaultName);
                 String note = string(body, "note");
-                int id = pm.protect(f.getId(), name, ref, source, code, staff.getId(), true, note);
+                int id = pm.protect(f.getId(), replace, name, ref, source, code, staff.getId(), true, note);
                 out.put("id", id);
                 App.getDatabase().insertAdminLog(staff.getId(), String.format(
-                    "Protected work \"%s\" (#%d) for faction [%s] %d: %dx%d at %d,%d from %s%s",
-                    name, id, f.getTag(), f.getId(), ref.width(), ref.height(), ref.x(), ref.y(), source, force ? " (forced)" : ""));
+                    "Protected work \"%s\" (#%d) for faction [%s] %d: %dx%d at %d,%d from %s%s%s",
+                    name, id, f.getTag(), f.getId(), ref.width(), ref.height(), ref.x(), ref.y(), source,
+                    replace == null ? "" : " instead of #" + replace, force ? " (forced)" : ""));
             }
             out.put("ok", true);
             json(exchange, StatusCodes.OK, out);
@@ -425,6 +450,7 @@ public class ProtectionHandler {
             r.put("staffNote", w.row.staffNote());
             r.put("lowSince", w.lowSince == null ? null : w.lowSince.toEpochMilli());
             r.put("waitSeconds", pm.waitSeconds(w.row.fid()));
+            r.put("allowance", pm.allowance(w.row.fid()));
             r.put("damage24h", ProtectionStore.damage(w.row.id(), 24 * 3600, 10_000).size());
             rows.add(r);
         }
@@ -503,6 +529,18 @@ public class ProtectionHandler {
         Integer id = App.getDatabase().jdbi().withHandle(h -> h.select("SELECT id FROM faction WHERE LOWER(tag) = LOWER(:t) ORDER BY id LIMIT 1")
             .bind("t", r).mapTo(Integer.class).findOne().orElse(null));
         return id == null ? null : FactionManager.getInstance().getByID(id).orElse(null);
+    }
+
+    /**
+     * The faction's work named by {id} in the body; without an id, its only work (older clients
+     * and factions with one work).
+     */
+    private static ProtectionManager.Work factionWork(HttpServerExchange exchange, Faction f) {
+        List<ProtectionManager.Work> mine = ProtectionManager.get().worksOf(f.getId());
+        Integer id = integer(jsonBody(exchange), "id");
+        if (id == null) return mine.size() == 1 ? mine.get(0) : null;
+        for (ProtectionManager.Work w : mine) if (w.row.id() == id) return w;
+        return null;
     }
 
     private static ProtectionManager.Work workFromPath(HttpServerExchange exchange) {

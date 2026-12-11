@@ -22,8 +22,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * PLVTuber: protected works. Each faction may protect one finished work; the server keeps a
- * map of which work covers every cell and the colour the work has there.
+ * PLVTuber: protected works. A faction may protect worksBase finished works plus one more for
+ * every membersPerExtraWork established members (2026-12-11, was one per faction, so splitting a
+ * guild into many small factions pays less); the server keeps a map of which work covers every
+ * cell and the colour the work has there.
  *
  * What a placement on a protected cell costs (instead of the 2.5× "painting over" cooldown):
  *   - the work's own colour (a repair), anyone:          base × repairMultiplier (0.25)
@@ -35,7 +37,8 @@ import java.util.concurrent.TimeUnit;
  *
  * Every minute the condition (share of cells in the right colour) of each work is measured.
  * Under lapseBelow (50%) for lapseAfter (24 h), the work lapses: no longer enforced, the
- * faction may re-activate it after repairing.
+ * faction may re-activate it after repairing. A faction with more active works than its
+ * allowance for overLimitAfter (24 h; members left) loses its newest extra works the same way.
  */
 public final class ProtectionManager {
     public enum Kind { NONE, REPAIR, OWN, DAMAGE }
@@ -124,6 +127,9 @@ public final class ProtectionManager {
     public static double minByMembers() { return dbl("protection.minByMembers", 0.6); }
     public static long memberAgeSeconds() { return secs("protection.memberAge", 24 * 3600); }
     public static long changeWaitSeconds() { return secs("protection.changeWait", 24 * 3600); }
+    public static int worksBase() { return Math.max(1, num("protection.worksBase", 1)); }
+    public static int membersPerExtraWork() { return Math.max(1, num("protection.membersPerExtraWork", 10)); }
+    public static long overLimitAfterSeconds() { return secs("protection.overLimitAfter", 24 * 3600); }
     public static double lapseBelow() { return dbl("protection.lapseBelow", 0.5); }
     public static long lapseAfterSeconds() { return secs("protection.lapseAfter", 24 * 3600); }
     static int griefWindow() { return num("protection.grief.window", 30); }
@@ -134,6 +140,7 @@ public final class ProtectionManager {
 
     public void start() {
         ProtectionStore.init();
+        overSince.putAll(ProtectionStore.overLimitAll());
         reload();
         new Timer("protection-condition", true).schedule(new TimerTask() {
             @Override
@@ -319,12 +326,103 @@ public final class ProtectionManager {
                 w.lowSince = null;
                 ProtectionStore.setLowSince(w.row.id(), null);
             } else if (low && now.getEpochSecond() - w.lowSince.getEpochSecond() >= lapseAfterSeconds()) {
-                ProtectionStore.setStatus(w.row.id(), ProtectionStore.LAPSED, w.lowSince);
+                ProtectionStore.setStatus(w.row.id(), ProtectionStore.LAPSED, w.lowSince, ProtectionStore.LAPSE_CONDITION);
                 App.getLogger().info("Protection: work {} ({}) lapsed at {}%", w.row.id(), w.row.name(), Math.round(w.condition() * 100));
                 statusChanged = true;
             }
         }
+        if (tickAllowance(now, open)) statusChanged = true;
         if (statusChanged) changed();
+    }
+
+    /** Factions over their allowance since (in memory; the database copy survives restarts). */
+    private final Map<Integer, Instant> overSince = new ConcurrentHashMap<>();
+
+    /**
+     * A faction whose members left keeps its works for overLimitAfter; then its newest active
+     * works beyond the allowance lapse (reason over_limit). Like the condition clock, the window
+     * starts again while the canvas is closed. Returns whether a work lapsed.
+     */
+    private boolean tickAllowance(Instant now, boolean open) {
+        Map<Integer, List<Work>> active = new LinkedHashMap<>();
+        for (Work w : works.values()) if (w.active()) active.computeIfAbsent(w.row.fid(), k -> new ArrayList<>()).add(w);
+        boolean lapsed = false;
+        for (Map.Entry<Integer, List<Work>> e : active.entrySet()) {
+            int fid = e.getKey();
+            List<Work> list = e.getValue();
+            int allowance = allowance(fid);
+            if (list.size() <= allowance) {
+                if (overSince.remove(fid) != null) ProtectionStore.setOverLimitSince(fid, null);
+                continue;
+            }
+            Instant since = overSince.get(fid);
+            if (since == null) App.getLogger().info("Protection: faction {} has {} active works, allowance {}", fid, list.size(), allowance);
+            if (since == null || !open) {
+                since = now;
+                ProtectionStore.setOverLimitSince(fid, since);
+            }
+            overSince.put(fid, since);
+            if (now.getEpochSecond() - since.getEpochSecond() < overLimitAfterSeconds()) continue;
+            list.sort((a, b) -> Integer.compare(b.row.id(), a.row.id()));
+            for (Work w : list.subList(0, list.size() - allowance)) {
+                ProtectionStore.setStatus(w.row.id(), ProtectionStore.LAPSED, null, ProtectionStore.LAPSE_OVER_LIMIT);
+                App.getLogger().info("Protection: work {} ({}) lapsed, faction {} over its allowance of {}", w.row.id(), w.row.name(), fid, allowance);
+                lapsed = true;
+            }
+            overSince.remove(fid);
+            ProtectionStore.setOverLimitSince(fid, null);
+        }
+        // factions with no active works left are not over
+        for (Integer fid : new ArrayList<>(overSince.keySet())) {
+            if (!active.containsKey(fid)) {
+                overSince.remove(fid);
+                ProtectionStore.setOverLimitSince(fid, null);
+            }
+        }
+        return lapsed;
+    }
+
+    // ---- allowance ----
+
+    /** How many works the faction may protect: worksBase + one per membersPerExtraWork established members. */
+    public int allowance(int fid) {
+        return allowanceFor(establishedMembers(fid));
+    }
+
+    public static int allowanceFor(int established) {
+        return worksBase() + Math.max(0, established) / membersPerExtraWork();
+    }
+
+    public int establishedMembers(int fid) {
+        return ProtectionStore.establishedMembers(fid, memberAgeSeconds());
+    }
+
+    /** The faction's current works (active and lapsed), oldest first. */
+    public List<Work> worksOf(int fid) {
+        List<Work> out = new ArrayList<>();
+        for (Work w : works.values()) if (w.row.fid() == fid) out.add(w);
+        out.sort((a, b) -> Integer.compare(a.row.id(), b.row.id()));
+        return out;
+    }
+
+    /**
+     * Whether the faction may add a work (replacing null) or replace one of its works. Adding
+     * needs a free place: fewer current works (active or lapsed) than the allowance.
+     */
+    public void checkSlot(Faction f, Integer replacing) throws Refused {
+        List<Work> current = worksOf(f.getId());
+        if (replacing != null) {
+            if (current.stream().noneMatch(w -> w.row.id() == replacing)) {
+                throw new Refused("Ta frakcja nie ma takiej chronionej pracy do zamiany.");
+            }
+            return;
+        }
+        int established = establishedMembers(f.getId());
+        int allowance = allowanceFor(established);
+        if (current.size() >= allowance) {
+            throw new Refused(String.format("Frakcja [%s] ma już tyle chronionych prac, ile pozwala jej liczba członków (prace: %d z %d, członkowie: %d). " +
+                    "Wybierz pracę do zamiany albo zakończ ochronę jednej z nich.", f.getTag(), current.size(), allowance, established));
+        }
     }
 
     // ---- choosing / removing ----
@@ -342,7 +440,7 @@ public final class ProtectionManager {
      * Checks a reference against the rules. With force (staff), size/finished/theirs/overlap are
      * reported but not enforced.
      */
-    public Check check(int fid, ReferenceBuilder.Reference ref, boolean force, Integer replacingWorkOf) throws Refused {
+    public Check check(int fid, ReferenceBuilder.Reference ref, boolean force, Integer replacing) throws Refused {
         if (ref.width() == 0 || ref.count() == 0) throw new Refused("Na tym obszarze nie ma żadnych pikseli pracy.");
         if (!force && (ref.width() > maxWidth() || ref.height() > maxHeight())) {
             throw new Refused(String.format("Praca ma %d×%d pikseli, a można chronić najwyżej %d×%d.", ref.width(), ref.height(), maxWidth(), maxHeight()));
@@ -370,7 +468,7 @@ public final class ProtectionManager {
             throw new Refused(String.format("Praca nie jest jeszcze gotowa: na płótnie zgadza się %d%% pikseli, potrzeba co najmniej %d%%.",
                 Math.round(finished * 100), Math.round(minFinished() * 100)));
         }
-        Work overlap = overlapping(ref, fid);
+        Work overlap = overlapping(ref, replacing);
         if (overlap != null) {
             String tag = FactionManager.getInstance().getByID(overlap.row.fid()).map(Faction::getTag).orElse("?");
             throw new Refused(String.format("Praca nachodzi na chronioną pracę \"%s\" frakcji [%s].", overlap.row.name(), tag));
@@ -432,8 +530,11 @@ public final class ProtectionManager {
         return null;
     }
 
-    /** Another faction's active work sharing at least one cell with the reference. */
-    public Work overlapping(ReferenceBuilder.Reference ref, int fid) {
+    /**
+     * An active work (any faction's, the faction's own other works too) sharing at least one cell
+     * with the reference; ignoring is the work being replaced or re-activated.
+     */
+    public Work overlapping(ReferenceBuilder.Reference ref, Integer ignoring) {
         int[] g = grid;
         int cw = App.getWidth();
         for (int cy = 0; cy < ref.height(); cy++) {
@@ -442,7 +543,7 @@ public final class ProtectionManager {
                 int id = g[(ref.y() + cy) * cw + (ref.x() + cx)];
                 if (id == 0) continue;
                 Work w = works.get(id);
-                if (w != null && w.row.fid() != fid) return w;
+                if (w != null && (ignoring == null || w.row.id() != ignoring)) return w;
             }
         }
         return null;
@@ -454,11 +555,15 @@ public final class ProtectionManager {
         return next == null ? 0 : Math.max(0, next.getEpochSecond() - Instant.now().getEpochSecond());
     }
 
-    /** Protects a work for the faction (replacing its current one) and starts the change wait. */
-    public int protect(int fid, String name, ReferenceBuilder.Reference ref, String source, String templateCode,
+    /**
+     * Protects a work for the faction: in a free place (replacing null) or instead of one of its
+     * works. Replacing by the faction starts the change wait; adding does not (it is refused while
+     * a wait runs, so remove + add cannot skip it).
+     */
+    public int protect(int fid, Integer replacing, String name, ReferenceBuilder.Reference ref, String source, String templateCode,
                        int by, boolean staff, String note) {
-        int id = ProtectionStore.replace(fid, name, ref.x(), ref.y(), ref.width(), ref.height(), ref.cells(), source, templateCode, by, note);
-        if (!staff) ProtectionStore.setNextChangeAt(fid, Instant.now().plusSeconds(changeWaitSeconds()));
+        int id = ProtectionStore.add(fid, replacing, name, ref.x(), ref.y(), ref.width(), ref.height(), ref.cells(), source, templateCode, by, note);
+        if (!staff && replacing != null) ProtectionStore.setNextChangeAt(fid, Instant.now().plusSeconds(changeWaitSeconds()));
         changed();
         return id;
     }
@@ -471,11 +576,23 @@ public final class ProtectionManager {
         changed();
     }
 
-    /** A lapsed work back to active (no change wait; same checks, against its own reference). */
+    /**
+     * A lapsed work back to active (no change wait; same checks, against its own reference).
+     * Needs room among the faction's active works.
+     */
     public void reactivate(Work w, boolean force) throws Refused {
         ReferenceBuilder.Reference ref = new ReferenceBuilder.Reference(w.row.x(), w.row.y(), w.row.width(), w.row.height(), w.row.reference());
-        check(w.row.fid(), ref, force, null);
-        ProtectionStore.setStatus(w.row.id(), ProtectionStore.ACTIVE, null);
+        if (!force) {
+            long active = worksOf(w.row.fid()).stream().filter(o -> o.active() && o.row.id() != w.row.id()).count();
+            int established = establishedMembers(w.row.fid());
+            int allowance = allowanceFor(established);
+            if (active >= allowance) {
+                throw new Refused(String.format("Frakcja ma już tyle aktywnych chronionych prac, ile pozwala jej liczba członków (aktywne: %d z %d, członkowie: %d). " +
+                    "Zakończ ochronę innej pracy albo przyjmij więcej członków.", active, allowance, established));
+            }
+        }
+        check(w.row.fid(), ref, force, w.row.id());
+        ProtectionStore.setStatus(w.row.id(), ProtectionStore.ACTIVE, null, null);
         changed();
     }
 
@@ -491,11 +608,6 @@ public final class ProtectionManager {
 
     public Work work(int id) {
         return works.get(id);
-    }
-
-    public Work workOf(int fid) {
-        for (Work w : works.values()) if (w.row.fid() == fid) return w;
-        return null;
     }
 
     /** Work covering x,y (active only), or null. */
@@ -517,11 +629,11 @@ public final class ProtectionManager {
         Faction f = FactionManager.getInstance().getByID(w.row.fid()).orElse(null);
         return new Summary(w.row.id(), w.row.fid(), f == null ? "?" : f.getTag(), f == null ? "?" : f.getName(),
             f == null ? 0 : f.getColor(), w.row.name(), w.row.x(), w.row.y(), w.row.width(), w.row.height(),
-            w.cells, w.correct, w.row.status(), w.row.createdAt() == null ? 0 : w.row.createdAt().toEpochMilli());
+            w.cells, w.correct, w.row.status(), w.row.lapseReason(), w.row.createdAt() == null ? 0 : w.row.createdAt().toEpochMilli());
     }
 
     public record Summary(int id, int fid, String tag, String factionName, int color, String name, int x, int y,
-                          int width, int height, int cells, int correct, String status, long since) {}
+                          int width, int height, int cells, int correct, String status, String lapseReason, long since) {}
 
     /** Reference as base64, for outlines, the "wrong colour" warning and the repair overlay. */
     public static String referenceBase64(Work w) {

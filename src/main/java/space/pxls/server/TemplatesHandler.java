@@ -151,26 +151,39 @@ public class TemplatesHandler {
     // --- PLVTuber: faction template lists (see FactionTemplates) ---------------------------------
 
     /** One faction's list as the Templates panel shows it. */
-    record FactionTemplateView(TemplateView template, String addedBy, long addedAt, boolean canRemove, boolean isProtected) {}
+    record FactionTemplateView(TemplateView template, String addedBy, long addedAt, boolean canRemove, boolean isProtected,
+                               boolean protectionActive) {}
 
     record FactionList(int id, String name, String tag, int color, boolean canManage, int max,
-                       String protectedCode, boolean protectedActive, List<FactionTemplateView> templates) {}
+                       List<ProtectedView> works, int allowance, int membersPerExtraWork, List<FactionTemplateView> templates) {}
+
+    /** One of the faction's protected works, so the panel can offer "instead of" when it is full. */
+    record ProtectedView(int id, String name, String code, boolean active, String lapseReason) {}
 
     private static List<FactionList> factionLists(User user) {
         List<FactionList> out = new ArrayList<>();
         for (space.pxls.data.DBFaction f : App.getDatabase().getFactionsForUID(user.getId())) {
             boolean manage = space.pxls.user.FactionRoster.canManage(f.id, user.getId());
-            space.pxls.protection.ProtectionManager.Work work = space.pxls.protection.ProtectionManager.get().workOf(f.id);
-            String protectedCode = work == null ? null : work.row.templateCode();
+            space.pxls.protection.ProtectionManager pm = space.pxls.protection.ProtectionManager.get();
+            List<space.pxls.protection.ProtectionManager.Work> works = pm.worksOf(f.id);
+            List<ProtectedView> protectedViews = new ArrayList<>();
+            java.util.Set<String> protectedCodes = new java.util.HashSet<>();
+            java.util.Set<String> activeCodes = new java.util.HashSet<>();
+            for (var w : works) {
+                protectedViews.add(new ProtectedView(w.row.id(), w.row.name(), w.row.templateCode(), w.active(), w.row.lapseReason()));
+                if (w.row.templateCode() == null) continue;
+                protectedCodes.add(w.row.templateCode());
+                if (w.active()) activeCodes.add(w.row.templateCode());
+            }
             List<FactionTemplateView> views = new ArrayList<>();
             for (space.pxls.user.FactionTemplates.Entry e : space.pxls.user.FactionTemplates.of(f.id)) {
                 Optional<Database.PublicTemplate> t = App.getDatabase().getPublicTemplate(e.templateId());
                 if (t.isEmpty()) continue;
                 views.add(new FactionTemplateView(new TemplateView(t.get(), false), e.addedByName(), e.addedAt(),
-                    manage || e.addedBy() == user.getId(), e.code().equals(protectedCode)));
+                    manage || e.addedBy() == user.getId(), protectedCodes.contains(e.code()), activeCodes.contains(e.code())));
             }
             out.add(new FactionList(f.id, f.name, f.tag, f.color, manage, space.pxls.user.FactionTemplates.MAX_PER_FACTION,
-                protectedCode, work != null && work.active(), views));
+                protectedViews, pm.allowance(f.id), space.pxls.protection.ProtectionManager.membersPerExtraWork(), views));
         }
         return out;
     }

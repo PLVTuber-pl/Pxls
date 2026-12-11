@@ -13,10 +13,12 @@ import java.util.Optional;
 /**
  * PLVTuber: tables of protected works.
  *
- *   protected_work         one row per work; status active | lapsed | removed. At most one
- *                          non-removed work per faction (partial unique index).
+ *   protected_work         one row per work; status active | lapsed | removed. How many
+ *                          non-removed works a faction may have depends on its size
+ *                          (ProtectionManager.allowance), checked in code.
  *   protected_work_damage  wrong-colour pixels placed on a protected work by non-members.
- *   faction_protection     per faction: when it may next change its protected work.
+ *   faction_protection     per faction: when it may next change its protected works, and since
+ *                          when it has had more active works than its allowance.
  */
 public final class ProtectionStore {
     public static final String ACTIVE = "active";
@@ -25,7 +27,11 @@ public final class ProtectionStore {
 
     public record Row(int id, int fid, String name, int x, int y, int width, int height, byte[] reference,
                       String source, String templateCode, Integer createdBy, Instant createdAt, String status,
-                      Instant lowSince, Instant endedAt, Integer endedBy, String staffNote) {}
+                      Instant lowSince, Instant endedAt, Integer endedBy, String staffNote, String lapseReason) {}
+
+    /** Why a work lapsed: its condition stayed low, or the faction shrank below its allowance. */
+    public static final String LAPSE_CONDITION = "condition";
+    public static final String LAPSE_OVER_LIMIT = "over_limit";
 
     public record Damage(int workId, int uid, String username, int x, int y, int color, Instant time) {}
 
@@ -52,7 +58,9 @@ public final class ProtectionStore {
             "  ended_at TIMESTAMPTZ," +
             "  ended_by INT," +
             "  staff_note TEXT);" +
-            "CREATE UNIQUE INDEX IF NOT EXISTS _protected_work_one_per_faction ON protected_work (fid) WHERE status <> 'removed';" +
+            // 2026-12-11: bigger factions may protect more works (one per faction before)
+            "DROP INDEX IF EXISTS _protected_work_one_per_faction;" +
+            "CREATE INDEX IF NOT EXISTS _protected_work_fid ON protected_work (fid) WHERE status <> 'removed';" +
             "CREATE TABLE IF NOT EXISTS protected_work_damage (" +
             "  id BIGSERIAL PRIMARY KEY," +
             "  work_id INT NOT NULL REFERENCES protected_work(id) ON DELETE CASCADE," +
@@ -62,7 +70,9 @@ public final class ProtectionStore {
             "CREATE INDEX IF NOT EXISTS _protected_work_damage_work_time ON protected_work_damage (work_id, time);" +
             "CREATE TABLE IF NOT EXISTS faction_protection (" +
             "  fid INT PRIMARY KEY REFERENCES faction(id) ON DELETE CASCADE," +
-            "  next_change_at TIMESTAMPTZ);")
+            "  next_change_at TIMESTAMPTZ);" +
+            "ALTER TABLE faction_protection ADD COLUMN IF NOT EXISTS over_limit_since TIMESTAMPTZ;" +
+            "ALTER TABLE protected_work ADD COLUMN IF NOT EXISTS lapse_reason TEXT;")
             .execute());
     }
 
@@ -80,7 +90,8 @@ public final class ProtectionStore {
         return new Row(rs.getInt("id"), rs.getInt("fid"), rs.getString("name"), rs.getInt("x"), rs.getInt("y"),
             rs.getInt("width"), rs.getInt("height"), rs.getBytes("reference"), rs.getString("source"),
             rs.getString("template_code"), intOrNull(rs, "created_by"), ts(rs, "created_at"), rs.getString("status"),
-            ts(rs, "low_since"), ts(rs, "ended_at"), intOrNull(rs, "ended_by"), rs.getString("staff_note"));
+            ts(rs, "low_since"), ts(rs, "ended_at"), intOrNull(rs, "ended_by"), rs.getString("staff_note"),
+            rs.getString("lapse_reason"));
     }
 
     /** Active and lapsed works (the ones that still belong to a faction). */
@@ -94,18 +105,18 @@ public final class ProtectionStore {
             .bind("id", id).map((rs, ctx) -> row(rs)).findOne());
     }
 
-    public static Optional<Row> currentOf(int fid) {
-        return jdbi().withHandle(h -> h.select("SELECT * FROM protected_work WHERE fid = :fid AND status <> 'removed'")
-            .bind("fid", fid).map((rs, ctx) -> row(rs)).findOne());
-    }
-
-    /** Ends the faction's current work (if any) and adds the new one, in one transaction. */
-    public static int replace(int fid, String name, int x, int y, int w, int h, byte[] ref, String source,
-                              String templateCode, int by, String staffNote) {
+    /**
+     * Adds a work for the faction; with replacing set, that work of the same faction ends in the
+     * same transaction.
+     */
+    public static int add(int fid, Integer replacing, String name, int x, int y, int w, int h, byte[] ref, String source,
+                          String templateCode, int by, String staffNote) {
         return jdbi().inTransaction(handle -> {
-            handle.createUpdate("UPDATE protected_work SET status = 'removed', ended_at = NOW(), ended_by = :by" +
-                    " WHERE fid = :fid AND status <> 'removed'")
-                .bind("fid", fid).bind("by", by).execute();
+            if (replacing != null) {
+                handle.createUpdate("UPDATE protected_work SET status = 'removed', ended_at = NOW(), ended_by = :by" +
+                        " WHERE id = :id AND fid = :fid AND status <> 'removed'")
+                    .bind("id", replacing).bind("fid", fid).bind("by", by).execute();
+            }
             return handle.createUpdate("INSERT INTO protected_work (fid, name, x, y, width, height, reference, source, template_code, created_by, staff_note)" +
                     " VALUES (:fid, :name, :x, :y, :w, :h, :ref, :source, :code, :by, :note)")
                 .bind("fid", fid).bind("name", name).bind("x", x).bind("y", y).bind("w", w).bind("h", h)
@@ -119,9 +130,11 @@ public final class ProtectionStore {
             .bind("id", id).bind("by", by).execute());
     }
 
-    public static void setStatus(int id, String status, Instant lowSince) {
-        jdbi().useHandle(h -> h.createUpdate("UPDATE protected_work SET status = :status, low_since = :low WHERE id = :id")
-            .bind("id", id).bind("status", status).bind("low", lowSince == null ? null : Timestamp.from(lowSince)).execute());
+    /** reason: LAPSE_* when lapsing, null when the work goes back to active. */
+    public static void setStatus(int id, String status, Instant lowSince, String reason) {
+        jdbi().useHandle(h -> h.createUpdate("UPDATE protected_work SET status = :status, low_since = :low, lapse_reason = :reason WHERE id = :id")
+            .bind("id", id).bind("status", status).bind("low", lowSince == null ? null : Timestamp.from(lowSince))
+            .bind("reason", reason).execute());
     }
 
     public static void setLowSince(int id, Instant lowSince) {
@@ -145,6 +158,36 @@ public final class ProtectionStore {
         jdbi().useHandle(h -> h.createUpdate("INSERT INTO faction_protection (fid, next_change_at) VALUES (:fid, :at)" +
                 " ON CONFLICT (fid) DO UPDATE SET next_change_at = EXCLUDED.next_change_at")
             .bind("fid", fid).bind("at", at == null ? null : Timestamp.from(at)).execute());
+    }
+
+    /** Factions over their allowance, with since when (read once at start). */
+    public static java.util.Map<Integer, Instant> overLimitAll() {
+        java.util.Map<Integer, Instant> out = new java.util.HashMap<>();
+        jdbi().useHandle(h -> h.select("SELECT fid, over_limit_since FROM faction_protection WHERE over_limit_since IS NOT NULL")
+            .map((rs, ctx) -> java.util.Map.entry(rs.getInt(1), rs.getTimestamp(2).toInstant()))
+            .forEach(e -> out.put(e.getKey(), e.getValue())));
+        return out;
+    }
+
+    public static void setOverLimitSince(int fid, Instant at) {
+        jdbi().useHandle(h -> h.createUpdate("INSERT INTO faction_protection (fid, over_limit_since) VALUES (:fid, :at)" +
+                " ON CONFLICT (fid) DO UPDATE SET over_limit_since = EXCLUDED.over_limit_since")
+            .bind("fid", fid).bind("at", at == null ? null : Timestamp.from(at)).execute());
+    }
+
+    // ---- faction size ----
+
+    /**
+     * Members who count toward the faction's allowance: the owner and everyone who joined at
+     * least memberAgeSeconds ago, without banned (also permanently, ban_expiry = epoch 0)
+     * or shadowbanned accounts.
+     */
+    public static int establishedMembers(int fid, long memberAgeSeconds) {
+        return jdbi().withHandle(h -> h.select("SELECT COUNT(DISTINCT u.id) FROM users u WHERE" +
+                " (u.id = (SELECT owner FROM faction WHERE id = :fid)" +
+                "  OR u.id IN (SELECT uid FROM faction_membership WHERE fid = :fid AND joined_at <= NOW() - :age * INTERVAL '1 second'))" +
+                " AND NOT u.is_shadow_banned AND (u.ban_expiry IS NULL OR (u.ban_expiry < NOW() AND u.ban_expiry <> TO_TIMESTAMP(0)))")
+            .bind("fid", fid).bind("age", memberAgeSeconds).mapTo(Integer.class).one());
     }
 
     // ---- damage ----

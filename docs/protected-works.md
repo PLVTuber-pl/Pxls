@@ -200,3 +200,28 @@ The protected work must come from this list: `POST /protection/faction/{fid}` an
 template that is not on it. Managers press "Chroń tę pracę" on a list entry (Templates panel) or pick
 it in the profile dialog. `/check` also returns `waitSeconds`, so the dialogs show the change wait
 before the click. Staff assignment (`/admin/protection`, `pixelki protect assign`) is unchanged.
+
+## Works by faction size (2026-12-11)
+
+A player asked what stops a 10-person guild from splitting into 10 one-person factions with one
+protected work each. Helpers count toward "finished" and the template author is whoever uploaded
+it, so splitting cost almost nothing while staying together allowed a single work. The user chose
+to let bigger factions protect more works:
+
+- allowance = `protection.worksBase` (1) + one per `protection.membersPerExtraWork` (10)
+  established members (owner included, members after `memberAge`, banned and shadowbanned
+  accounts left out). AB with 36 members may protect 4 works, a solo faction 1;
+- adding a work to a free place does not start the 24 h change wait, but is refused while a wait
+  runs (so remove + add cannot skip it); replacing or removing a work starts the wait;
+- a work may not overlap another active work, the faction's own included (except the one it
+  replaces);
+- a faction over its allowance (members left) for `protection.overLimitAfter` (24 h) loses its
+  newest extra works: status `lapsed`, `lapse_reason` `over_limit`; re-activating needs room;
+- staff assign follows the allowance too (`--force` skips only size/finished/owner);
+  `pixelki protect assign … --replace <id>` puts a work in place of another.
+- Cutting one big work into chunks across split factions to dodge the 200×200 limit is handled
+  by staff judgment (staff may remove the protection), no code guard.
+
+API: `GET /protection/faction/{fid}` returns `works[]`, `members`, `allowance`; protect/check take
+`replace`; remove/reactivate take `{id}`. `GET /templates` factions carry `works[]`, `allowance`,
+`membersPerExtraWork`. Tested on a local stack (12 IP players).
