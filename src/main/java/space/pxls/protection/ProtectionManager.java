@@ -27,10 +27,16 @@ import java.util.concurrent.TimeUnit;
  * guild into many small factions pays less); the server keeps a map of which work covers every
  * cell and the colour the work has there.
  *
- * What a placement on a protected cell costs (instead of the 2.5× "painting over" cooldown):
- *   - the work's own colour (a repair), anyone:          base × repairMultiplier (0.25)
- *   - another colour, an established member of the owner: normal rules (reworking own art)
- *   - another colour, anyone else (damage):              base × damageMultiplier (10)
+ * A work protects only the cells that have shown its colour since it was protected (2026-12-11,
+ * the user: claiming at 80% made the last 20% go 4× faster and reserved empty space). Those are
+ * "joined" (one bit per cell, ProtectionStore.joined); a cell joins when the right colour is
+ * placed there, or when the minute check finds it right (staff fills, rollbacks).
+ *
+ * What a placement costs:
+ *   - a cell not joined yet: normal rules (painting it in the work's colour joins it)
+ *   - a joined cell, the work's own colour (a repair), anyone: base × repairMultiplier (0.5)
+ *   - a joined cell, another colour, an established member:   normal rules (reworking own art)
+ *   - a joined cell, another colour, anyone else (damage):    base × damageMultiplier (10)
  * A member counts after memberAge (24 h) in the faction, so a fresh member cannot be planted.
  * Damage from stacked pixels is allowed; its penalty lands on the next cooldown, and the stack
  * does not refill during a penalty (see PacketHandler / User).
@@ -41,7 +47,7 @@ import java.util.concurrent.TimeUnit;
  * allowance for overLimitAfter (24 h; members left) loses its newest extra works the same way.
  */
 public final class ProtectionManager {
-    public enum Kind { NONE, REPAIR, OWN, DAMAGE }
+    public enum Kind { NONE, FINISH, REPAIR, OWN, DAMAGE }
 
     public record Classification(Kind kind, Work work) {
         static final Classification NONE = new Classification(Kind.NONE, null);
@@ -51,6 +57,8 @@ public final class ProtectionManager {
     public static final class Work {
         public final ProtectionStore.Row row;
         public final int cells;
+        /** cells protected so far, one bit per cell of the box (set_bit order); guarded by this */
+        final byte[] joined;
         volatile int correct;
         volatile Instant lowSince;
 
@@ -60,6 +68,44 @@ public final class ProtectionManager {
             for (byte b : row.reference()) if ((b & 0xFF) != ReferenceBuilder.NONE) n++;
             this.cells = n;
             this.lowSince = row.lowSince();
+            int bytes = (row.width() * row.height() + 7) / 8;
+            this.joined = row.joined() != null && row.joined().length == bytes ? row.joined().clone() : null;
+        }
+
+        /** Cell index in the box, or -1 outside it. */
+        int index(int x, int y) {
+            int cx = x - row.x(), cy = y - row.y();
+            if (cx < 0 || cy < 0 || cx >= row.width() || cy >= row.height()) return -1;
+            return cy * row.width() + cx;
+        }
+
+        public synchronized boolean isJoined(int i) {
+            return joined == null || (i >= 0 && (joined[i >> 3] & (1 << (i & 7))) != 0);
+        }
+
+        /** @return whether the bit changed */
+        synchronized boolean setJoined(int i, boolean on) {
+            if (joined == null || i < 0) return false;
+            int mask = 1 << (i & 7);
+            boolean was = (joined[i >> 3] & mask) != 0;
+            if (was == on) return false;
+            if (on) joined[i >> 3] |= (byte) mask;
+            else joined[i >> 3] &= (byte) ~mask;
+            return true;
+        }
+
+        public synchronized byte[] joinedCopy() {
+            return joined == null ? null : joined.clone();
+        }
+
+        /** How many cells of the work are protected so far. */
+        public synchronized int joinedCount() {
+            if (joined == null) return cells;
+            int n = 0;
+            for (int i = 0; i < row.width() * row.height(); i++) {
+                if ((row.reference()[i] & 0xFF) != ReferenceBuilder.NONE && (joined[i >> 3] & (1 << (i & 7))) != 0) n++;
+            }
+            return n;
         }
 
         public int correct() {
@@ -120,7 +166,7 @@ public final class ProtectionManager {
     }
 
     public static double damageMultiplier() { return dbl("protection.damageMultiplier", 10); }
-    public static double repairMultiplier() { return dbl("protection.repairMultiplier", 0.25); }
+    public static double repairMultiplier() { return dbl("protection.repairMultiplier", 0.5); }
     public static int maxWidth() { return num("protection.maxWidth", 200); }
     public static int maxHeight() { return num("protection.maxHeight", 200); }
     public static double minFinished() { return dbl("protection.minFinished", 0.8); }
@@ -158,8 +204,16 @@ public final class ProtectionManager {
     public synchronized void reload() {
         Map<Integer, Work> next = new LinkedHashMap<>();
         for (ProtectionStore.Row row : ProtectionStore.current()) {
-            Work w = new Work(row);
             Work old = works.get(row.id());
+            // the in-memory map is the newest (the database gets each bit a moment later)
+            if (old != null && old.joined != null) {
+                row = withJoined(row, old.joinedCopy());
+            } else if (row.joined() == null) {
+                byte[] filled = backfillJoined(row);
+                ProtectionStore.setJoined(row.id(), filled);
+                row = withJoined(row, filled);
+            }
+            Work w = new Work(row);
             if (old != null) w.correct = old.correct;
             next.put(row.id(), w);
         }
@@ -180,6 +234,43 @@ public final class ProtectionManager {
         works = next;
         grid = g;
         for (Work w : next.values()) measure(w);
+    }
+
+    private static ProtectionStore.Row withJoined(ProtectionStore.Row r, byte[] joined) {
+        return new ProtectionStore.Row(r.id(), r.fid(), r.name(), r.x(), r.y(), r.width(), r.height(), r.reference(),
+            r.source(), r.templateCode(), r.createdBy(), r.createdAt(), r.status(), r.lowSince(), r.endedAt(), r.endedBy(),
+            r.staffNote(), r.lapseReason(), joined);
+    }
+
+    /** The cells of a reference that show its colour on the canvas now. */
+    static byte[] joinedNow(int x, int y, int w, int h, byte[] cells) {
+        byte[] out = new byte[(w * h + 7) / 8];
+        for (int cy = 0; cy < h; cy++) {
+            for (int cx = 0; cx < w; cx++) {
+                int i = cy * w + cx;
+                int ref = cells[i] & 0xFF;
+                if (ref == ReferenceBuilder.NONE) continue;
+                int ax = x + cx, ay = y + cy;
+                if (ax < 0 || ay < 0 || ax >= App.getWidth() || ay >= App.getHeight()) continue;
+                if ((App.getPixel(ax, ay) & 0xFF) == ref) out[i >> 3] |= (byte) (1 << (i & 7));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A work from before the joined map (shipped 2026-12-11): a cell counts as painted if it
+     * shows the work's colour now or ever did (pixel history), so damage done before the switch
+     * is still a cheap repair and only never-painted cells are left out.
+     */
+    private static byte[] backfillJoined(ProtectionStore.Row r) {
+        byte[] out = joinedNow(r.x(), r.y(), r.width(), r.height(), r.reference());
+        for (int[] p : ProtectionStore.coloursEver(r.x(), r.y(), r.width(), r.height())) {
+            int cx = p[0] - r.x(), cy = p[1] - r.y();
+            int i = cy * r.width() + cx;
+            if ((r.reference()[i] & 0xFF) == p[2]) out[i >> 3] |= (byte) (1 << (i & 7));
+        }
+        return out;
     }
 
     /** Something outside changed the works (a faction was deleted): reload and tell clients. */
@@ -203,6 +294,8 @@ public final class ProtectionManager {
         if (w == null || !w.active()) return Classification.NONE;
         int ref = w.refAt(x, y);
         if (ref == ReferenceBuilder.NONE) return Classification.NONE;
+        // a cell the work has not painted yet is ordinary canvas; the right colour joins it
+        if (!w.isJoined(w.index(x, y))) return color == ref ? new Classification(Kind.FINISH, w) : Classification.NONE;
         if (color == ref) return new Classification(Kind.REPAIR, w);
         if (isEstablishedMember(w.row.fid(), user.getId())) return new Classification(Kind.OWN, w);
         return new Classification(Kind.DAMAGE, w);
@@ -236,6 +329,14 @@ public final class ProtectionManager {
         if (c.kind() == Kind.DAMAGE) {
             ProtectionStore.addDamage(c.work().row.id(), user.getId(), x, y, color);
         }
+        if (c.kind() == Kind.FINISH) {
+            Work w = c.work();
+            int i = w.index(x, y);
+            if (w.setJoined(i, true)) {
+                ProtectionStore.setJoinedBit(w.row.id(), i, true);
+                lastFinish.put(user.getId(), new long[]{w.row.id(), x, y});
+            }
+        }
         GriefWindow gw = grief.computeIfAbsent(user.getId(), id -> new GriefWindow());
         String report = gw.add(c.kind() == Kind.DAMAGE, c.work());
         if (report != null) {
@@ -248,8 +349,24 @@ public final class ProtectionManager {
         }
     }
 
+    /** Each account's last cell joined by its own placement, so an undo can take it back. */
+    private final Map<Integer, long[]> lastFinish = new ConcurrentHashMap<>();
+
     public void afterUndo(User user, int x, int y) {
         ProtectionStore.undoDamage(user.getId(), x, y);
+    }
+
+    /** Called after every undo, once the cell shows its previous colour again. */
+    public void afterUndoFinish(User user, int x, int y) {
+        long[] f = lastFinish.remove(user.getId());
+        if (f == null || f[1] != x || f[2] != y) return;
+        // placing and undoing must not leave a cell protected that was never really painted
+        Work w = works.get((int) f[0]);
+        if (w == null) return;
+        int i = w.index(x, y);
+        if ((App.getPixel(x, y) & 0xFF) != w.refAt(x, y) && w.setJoined(i, false)) {
+            ProtectionStore.setJoinedBit(w.row.id(), i, false);
+        }
     }
 
     /** The last placements of one account; a report when most of them damaged protected works. */
@@ -290,16 +407,22 @@ public final class ProtectionManager {
     private void measure(Work w) {
         ProtectionStore.Row r = w.row;
         int ok = 0;
+        boolean newlyJoined = false;
         for (int cy = 0; cy < r.height(); cy++) {
             for (int cx = 0; cx < r.width(); cx++) {
                 int ref = r.reference()[cy * r.width() + cx] & 0xFF;
                 if (ref == ReferenceBuilder.NONE) continue;
                 int x = r.x() + cx, y = r.y() + cy;
                 if (x < 0 || y < 0 || x >= App.getWidth() || y >= App.getHeight()) continue;
-                if ((App.getPixel(x, y) & 0xFF) == ref) ok++;
+                if ((App.getPixel(x, y) & 0xFF) == ref) {
+                    ok++;
+                    // right by any route (staff fill, rollback, a placement this missed): joined
+                    if (w.setJoined(cy * r.width() + cx, true)) newlyJoined = true;
+                }
             }
         }
         w.correct = ok;
+        if (newlyJoined && w.joined != null) ProtectionStore.setJoined(r.id(), w.joinedCopy());
     }
 
     void tickCondition() {
@@ -629,7 +752,8 @@ public final class ProtectionManager {
      */
     public int protect(int fid, Integer replacing, String name, ReferenceBuilder.Reference ref, String source, String templateCode,
                        int by, boolean staff, String note) {
-        int id = ProtectionStore.add(fid, replacing, name, ref.x(), ref.y(), ref.width(), ref.height(), ref.cells(), source, templateCode, by, note);
+        byte[] joined = joinedNow(ref.x(), ref.y(), ref.width(), ref.height(), ref.cells());
+        int id = ProtectionStore.add(fid, replacing, name, ref.x(), ref.y(), ref.width(), ref.height(), ref.cells(), joined, source, templateCode, by, note);
         if (!staff && replacing != null) ProtectionStore.setNextChangeAt(fid, Instant.now().plusSeconds(changeWaitSeconds()));
         changed();
         return id;
@@ -696,11 +820,12 @@ public final class ProtectionManager {
         Faction f = FactionManager.getInstance().getByID(w.row.fid()).orElse(null);
         return new Summary(w.row.id(), w.row.fid(), f == null ? "?" : f.getTag(), f == null ? "?" : f.getName(),
             f == null ? 0 : f.getColor(), w.row.name(), w.row.x(), w.row.y(), w.row.width(), w.row.height(),
-            w.cells, w.correct, w.row.status(), w.row.lapseReason(), w.row.createdAt() == null ? 0 : w.row.createdAt().toEpochMilli());
+            w.cells, w.correct, w.joinedCount(), w.row.status(), w.row.lapseReason(), w.row.createdAt() == null ? 0 : w.row.createdAt().toEpochMilli());
     }
 
+    /** joined: cells protected so far (painted in the work's colour at least once). */
     public record Summary(int id, int fid, String tag, String factionName, int color, String name, int x, int y,
-                          int width, int height, int cells, int correct, String status, String lapseReason, long since) {}
+                          int width, int height, int cells, int correct, int joined, String status, String lapseReason, long since) {}
 
     /** Reference as base64, for outlines, the "wrong colour" warning and the repair overlay. */
     public static String referenceBase64(Work w) {

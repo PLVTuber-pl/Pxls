@@ -261,3 +261,23 @@ template on the server (pxls-web `public/include/canvasSnapshot.js`, pxls
 - Tested on a local stack: a snapshot of another faction's art is refused (0%), the painters'
   own snapshot protects (100% finished, not blocked by the earlier foreign snapshot), and a later
   uploaded copy of it is blocked by the painters' snapshot.
+
+## Only painted cells are protected (added 2026-12-11)
+
+The user: claiming at 80% made the last 20% go 4× faster (repair ×0.25 counted for unpainted
+cells too) and reserved empty space. Now a work protects only its "joined" cells, the ones that
+have shown the template's colour since it was protected (`protected_work.joined`, one bit per
+cell of the box, `set_bit` order).
+
+- At protection: joined = cells right on the canvas now.
+- A cell joins when someone places the right colour there (Kind FINISH, normal cooldown), or
+  when the minute check finds it right (staff fills, rollbacks). Undoing that placement takes
+  it out again.
+- Not joined: ordinary canvas (no damage penalty, no repair discount, no "do naprawy" mark, no
+  warning; the lookup line says the pixel is not protected yet).
+- Joined: repair ×0.5 (`protection.repairMultiplier`, was 0.25), damage ×10, members as before.
+- Works from before (joined NULL) are filled in once at start: right now, or ever had the
+  template's colour in the pixel history.
+- `GET /protection/{id}` carries `joined` (base64 bits); summaries carry the `joined` count.
+- Tested on a local stack: unpainted wrong colour 10 s, unpainted right colour 10 s and joins,
+  place + undo leaves it out, damage 100 s, repair 5 s, backfill, client lookup.

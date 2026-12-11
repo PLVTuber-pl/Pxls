@@ -27,7 +27,8 @@ public final class ProtectionStore {
 
     public record Row(int id, int fid, String name, int x, int y, int width, int height, byte[] reference,
                       String source, String templateCode, Integer createdBy, Instant createdAt, String status,
-                      Instant lowSince, Instant endedAt, Integer endedBy, String staffNote, String lapseReason) {}
+                      Instant lowSince, Instant endedAt, Integer endedBy, String staffNote, String lapseReason,
+                      byte[] joined) {}
 
     /** Why a work lapsed: its condition stayed low, or the faction shrank below its allowance. */
     public static final String LAPSE_CONDITION = "condition";
@@ -72,7 +73,10 @@ public final class ProtectionStore {
             "  fid INT PRIMARY KEY REFERENCES faction(id) ON DELETE CASCADE," +
             "  next_change_at TIMESTAMPTZ);" +
             "ALTER TABLE faction_protection ADD COLUMN IF NOT EXISTS over_limit_since TIMESTAMPTZ;" +
-            "ALTER TABLE protected_work ADD COLUMN IF NOT EXISTS lapse_reason TEXT;")
+            "ALTER TABLE protected_work ADD COLUMN IF NOT EXISTS lapse_reason TEXT;" +
+            // 2026-12-11: a work protects only the cells that have shown its colour (one bit per
+            // cell of its box, set_bit order); null = not filled in yet (works from before)
+            "ALTER TABLE protected_work ADD COLUMN IF NOT EXISTS joined BYTEA;")
             .execute());
     }
 
@@ -91,7 +95,7 @@ public final class ProtectionStore {
             rs.getInt("width"), rs.getInt("height"), rs.getBytes("reference"), rs.getString("source"),
             rs.getString("template_code"), intOrNull(rs, "created_by"), ts(rs, "created_at"), rs.getString("status"),
             ts(rs, "low_since"), ts(rs, "ended_at"), intOrNull(rs, "ended_by"), rs.getString("staff_note"),
-            rs.getString("lapse_reason"));
+            rs.getString("lapse_reason"), rs.getBytes("joined"));
     }
 
     /** Active and lapsed works (the ones that still belong to a faction). */
@@ -109,20 +113,42 @@ public final class ProtectionStore {
      * Adds a work for the faction; with replacing set, that work of the same faction ends in the
      * same transaction.
      */
-    public static int add(int fid, Integer replacing, String name, int x, int y, int w, int h, byte[] ref, String source,
-                          String templateCode, int by, String staffNote) {
+    public static int add(int fid, Integer replacing, String name, int x, int y, int w, int h, byte[] ref, byte[] joined,
+                          String source, String templateCode, int by, String staffNote) {
         return jdbi().inTransaction(handle -> {
             if (replacing != null) {
                 handle.createUpdate("UPDATE protected_work SET status = 'removed', ended_at = NOW(), ended_by = :by" +
                         " WHERE id = :id AND fid = :fid AND status <> 'removed'")
                     .bind("id", replacing).bind("fid", fid).bind("by", by).execute();
             }
-            return handle.createUpdate("INSERT INTO protected_work (fid, name, x, y, width, height, reference, source, template_code, created_by, staff_note)" +
-                    " VALUES (:fid, :name, :x, :y, :w, :h, :ref, :source, :code, :by, :note)")
+            return handle.createUpdate("INSERT INTO protected_work (fid, name, x, y, width, height, reference, joined, source, template_code, created_by, staff_note)" +
+                    " VALUES (:fid, :name, :x, :y, :w, :h, :ref, :joined, :source, :code, :by, :note)")
+                .bind("joined", joined)
                 .bind("fid", fid).bind("name", name).bind("x", x).bind("y", y).bind("w", w).bind("h", h)
                 .bind("ref", ref).bind("source", source).bind("code", templateCode).bind("by", by).bind("note", staffNote)
                 .executeAndReturnGeneratedKeys("id").mapTo(Integer.class).one();
         });
+    }
+
+    public static void setJoined(int id, byte[] joined) {
+        jdbi().useHandle(h -> h.createUpdate("UPDATE protected_work SET joined = :joined WHERE id = :id")
+            .bind("id", id).bind("joined", joined).execute());
+    }
+
+    /** One cell of a work joins (bit 1) or leaves (bit 0, an undone placement). */
+    public static void setJoinedBit(int id, int bit, boolean on) {
+        jdbi().useHandle(h -> h.createUpdate("UPDATE protected_work SET joined = set_bit(joined, :bit, :on) WHERE id = :id AND joined IS NOT NULL")
+            .bind("id", id).bind("bit", bit).bind("on", on ? 1 : 0).execute());
+    }
+
+    /**
+     * Colours ever placed on cells of a box, as (x, y, color) rows. Used once for works from
+     * before the joined map: a cell that ever showed the work's colour counts as painted.
+     */
+    public static List<int[]> coloursEver(int x, int y, int w, int h) {
+        return jdbi().withHandle(h2 -> h2.select("SELECT x, y, color FROM pixels WHERE x BETWEEN :x1 AND :x2 AND y BETWEEN :y1 AND :y2 GROUP BY x, y, color")
+            .bind("x1", x).bind("x2", x + w - 1).bind("y1", y).bind("y2", y + h - 1)
+            .map((rs, ctx) -> new int[]{rs.getInt(1), rs.getInt(2), rs.getInt(3)}).list());
     }
 
     public static void remove(int id, int by) {

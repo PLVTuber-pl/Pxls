@@ -284,6 +284,8 @@ public class PacketHandler {
                     broadcastPixelUpdate(thisPixel.x, thisPixel.y, defaultColor);
                     ackUndo(user, thisPixel.x, thisPixel.y);
                 }
+                // PLVTuber: an undone first painting of a protected cell takes the cell out of the work again
+                space.pxls.protection.ProtectionManager.get().afterUndoFinish(user, thisPixel.x, thisPixel.y);
                 sendAvailablePixels(user, "undo");
                 sendCooldownData(user);
                 sendPixelCountUpdate(user);

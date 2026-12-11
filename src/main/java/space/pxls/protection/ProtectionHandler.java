@@ -105,6 +105,9 @@ public class ProtectionHandler {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("work", ProtectionManager.get().summary(w));
         body.put("reference", ProtectionManager.referenceBase64(w));
+        // cells protected so far (one bit per cell, lowest bit first); null = all of them
+        byte[] joined = w.joinedCopy();
+        body.put("joined", joined == null ? null : java.util.Base64.getEncoder().encodeToString(joined));
         body.put("lowSince", w.lowSince == null ? null : w.lowSince.toEpochMilli());
         exchange.getResponseHeaders().put(Headers.CACHE_CONTROL, "no-cache");
         json(exchange, StatusCodes.OK, body);
