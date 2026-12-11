@@ -77,8 +77,12 @@ Undo within 5 s refunds as today. Staff (`board.cooldown.ignore`) are unaffected
     2026-12-11) and inside the canvas. On the 11.12 canvas only three groupings go over: AB's block
     (345×196), HAT's tank (234×122) and BZI's area (244×125, possibly two works side by side);
   - finished: at least 80% of the reference cells already show the right colour;
-  - theirs: at least 60% of the matching cells were placed by members of the faction (from
-    `pixels`), so nobody protects art they took over or someone else's work;
+  - owner (since 2026-12-11, replaces "60% placed by members"): the template's author is a
+    member (or the owner) of the faction, and no OLDER active template by a member of another
+    faction has at least half of the work's cells in the same place and colour (a re-upload of
+    someone else's art; teams make their template before painting). Who placed the pixels does
+    not matter, so outside helpers count toward "finished". The owner and officers still choose;
+    staff `--force` skips this check;
   - no overlap with another faction's active protected work.
 - Accepted: the work becomes active at once and everyone online sees the new outline.
 - Changing or removing it starts a 24 h wait (`changed_at`) before the next change. Staff can lift it.
@@ -129,7 +133,7 @@ same work).
 
 ## Settled 2026-12-11 (the user)
 
-1. Defaults stay: damage ×10, repair ×0.25, box at most 200×200, 80% finished, 60% by members,
+1. Defaults stay: damage ×10, repair ×0.25, box at most 200×200, 80% finished, template by a member,
    lapse after 24 h under 50%.
 2. Solo artists make a one-person faction; no separate solo protection.
 3. Nothing is restored before reopening (AUU's wolf stays as it is; the owners can repair it).

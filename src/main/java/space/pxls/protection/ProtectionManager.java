@@ -370,16 +370,66 @@ public final class ProtectionManager {
             throw new Refused(String.format("Praca nie jest jeszcze gotowa: na płótnie zgadza się %d%% pikseli, potrzeba co najmniej %d%%.",
                 Math.round(finished * 100), Math.round(minFinished() * 100)));
         }
-        if (theirs < minByMembers()) {
-            throw new Refused(String.format("Tylko %d%% pikseli tej pracy postawili członkowie frakcji, potrzeba co najmniej %d%%.",
-                Math.round(theirs * 100), Math.round(minByMembers() * 100)));
-        }
         Work overlap = overlapping(ref, fid);
         if (overlap != null) {
             String tag = FactionManager.getInstance().getByID(overlap.row.fid()).map(Faction::getTag).orElse("?");
             throw new Refused(String.format("Praca nachodzi na chronioną pracę \"%s\" frakcji [%s].", overlap.row.name(), tag));
         }
         return result;
+    }
+
+    /**
+     * Who may protect a template (2026-12-11, replaces the 60%-by-members rule): the work belongs
+     * to the faction of the template's author, whoever helped paint it. A re-upload of someone
+     * else's art is caught by age: a team makes its template before painting, so an older active
+     * template by a member of another faction covering the same pixels names the real owner.
+     */
+    public void checkTemplateOwner(Faction f, space.pxls.data.Database.PublicTemplate t, ReferenceBuilder.Reference ref) throws Refused {
+        if (f.getOwner() != t.uid && FactionRoster.roleOf(f.getId(), t.uid).isEmpty()) {
+            throw new Refused(String.format("Chronić można tylko szablon, którego autorem jest członek frakcji. %s, autor tego szablonu, nie należy do frakcji [%s].", t.author, f.getTag()));
+        }
+        Refused older = olderCopy(f.getId(), t, ref);
+        if (older != null) throw older;
+    }
+
+    /** Share of this reference's cells an older template has in the same colour, to count as a copy. */
+    static final double COPY_SHARE = 0.5;
+
+    private Refused olderCopy(int fid, space.pxls.data.Database.PublicTemplate t, ReferenceBuilder.Reference ref) {
+        int count = ref.count();
+        if (count == 0) return null;
+        for (space.pxls.data.Database.PublicTemplate o : App.getDatabase().listPublicTemplates("active", 5000)) {
+            if (o.id == t.id || o.createdAt >= t.createdAt || o.uid == t.uid) continue;
+            // cheap box test before decoding the image
+            int ow = o.width >= 0 ? o.width : o.imageWidth;
+            int oh = o.imageWidth == 0 ? 0 : (int) Math.round(ow * (o.imageHeight / (double) o.imageWidth));
+            if (o.x >= ref.x() + ref.width() || o.y >= ref.y() + ref.height() || o.x + ow <= ref.x() || o.y + oh <= ref.y()) continue;
+            List<space.pxls.data.DBFaction> theirs = App.getDatabase().getFactionsForUID(o.uid);
+            if (theirs.isEmpty() || theirs.stream().anyMatch(df -> df.id == fid)) continue;
+            ReferenceBuilder.Reference r;
+            try {
+                r = ReferenceBuilder.fromTemplate(o);
+            } catch (ReferenceBuilder.Invalid e) {
+                continue;
+            }
+            int same = 0;
+            for (int cy = 0; cy < ref.height(); cy++) {
+                int oy = ref.y() + cy - r.y();
+                if (oy < 0 || oy >= r.height()) continue;
+                for (int cx = 0; cx < ref.width(); cx++) {
+                    int want = ref.cells()[cy * ref.width() + cx] & 0xFF;
+                    if (want == ReferenceBuilder.NONE) continue;
+                    int ox = ref.x() + cx - r.x();
+                    if (ox < 0 || ox >= r.width()) continue;
+                    if ((r.cells()[oy * r.width() + ox] & 0xFF) == want) same++;
+                }
+            }
+            if (same >= count * COPY_SHARE) {
+                space.pxls.data.DBFaction df = theirs.get(0);
+                return new Refused(String.format("Ta praca ma już starszy szablon frakcji [%s] (autor: %s), więc chronić ją może tylko ta frakcja.", df.tag, o.author));
+            }
+        }
+        return null;
     }
 
     /** Another faction's active work sharing at least one cell with the reference. */

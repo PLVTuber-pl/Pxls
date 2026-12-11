@@ -191,6 +191,7 @@ public class ProtectionHandler {
         String name = cleanName(body == null ? null : string(body, "name"), tpl.get().title);
         try {
             ReferenceBuilder.Reference ref = ReferenceBuilder.fromTemplate(tpl.get());
+            pm.checkTemplateOwner(f, tpl.get(), ref);
             ProtectionManager.Check check = pm.check(f.getId(), ref, false, f.getId());
             Map<String, Object> out = checkBody(ref, check);
             out.put("waitSeconds", wait);
@@ -263,6 +264,7 @@ public class ProtectionHandler {
                 Database.PublicTemplate t = App.getDatabase().getPublicTemplateByCode(code)
                     .orElseThrow(() -> new ReferenceBuilder.Invalid("Nie znaleziono tego szablonu."));
                 ref = ReferenceBuilder.fromTemplate(t);
+                if (!force) pm.checkTemplateOwner(f, t, ref);
                 source = "template";
                 defaultName = t.title;
             } else {
