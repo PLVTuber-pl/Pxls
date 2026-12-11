@@ -397,7 +397,8 @@ public class ProtectionHandler {
 
     static String duration(long seconds) {
         long h = seconds / 3600, m = (seconds % 3600) / 60;
-        return h > 0 ? String.format("%d h %d min", h, m) : String.format("%d min", Math.max(1, m));
+        if (h > 0) return m > 0 ? String.format("%d h %d min", h, m) : String.format("%d h", h);
+        return String.format("%d min", Math.max(1, m));
     }
 
     private static String cleanName(String name, String fallback) {

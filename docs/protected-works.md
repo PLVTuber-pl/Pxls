@@ -136,3 +136,50 @@ same work).
 4. The antyanty1 reports and the AB/AUU tickets get closed as "no violation of the rules at the
    time" with a reply pointing to the new system, after it is built. The canvas stays paused and
    nobody is answered until then.
+
+## Built 2026-12-11 (not shipped)
+
+Backend (this repo, branch feature/protected-works):
+
+- `user/FactionRoster`: `faction_membership.role` + `joined_at` (rows from before get 2000-01-01,
+  so existing members count as established at once), `faction_join_request`. Joining
+  (`PUT /factions/{id} {joinState:true}`) now files a request; new PUT actions `cancelRequest`,
+  `request {user, accept}`, `officer {user, state}` (owner only), `kick` (owner: anyone but
+  themselves, officer: plain members). The owner and online officers get an alert per request.
+- `protection/ProtectionManager`: the cell map, `classify` (REPAIR / OWN / DAMAGE), condition
+  measured from the board every minute, lapsing, griefing reports (`insertServerReport`).
+  `PacketHandler.handlePlace`: repair = base × 0.25, damage = base × 10 instead of the 2.5×;
+  damage from the stack sets a pending penalty that the next real cooldown takes, and the stack
+  does not refill until the penalty ends (`User.stackBlockedUntil`). Undo restores both.
+- `protection/ProtectionHandler`: public `/protection`, `/protection/{id}` (reference base64),
+  `/protection/{id}/damage` (members and staff), faction `/protection/faction/{fid}[/check|
+  /remove|/reactivate]` (owner/officer), staff `/admin/protection[/assign|/remove|/note|
+  /liftWait|/reactivate]` (`protection.manage`, moderator). Socket packet `protection` on change.
+- Config block `protection {}` in reference.conf (defaults = the decisions above).
+- CLI: `pixelki protect [list | assign | remove | note | reactivate | lift-wait]`.
+
+Frontend (pxls-web, branch feature/protected-works): profile Frakcje tab (requests, officers,
+kick, "Chroniona praca" dialog with check/protect/remove/reactivate and the damage list),
+canvas overlay `public/include/protection.js` (faction-colour outlines, pink "do naprawy"
+cells, two-click warning before damage, lookup line "Chroniona praca"), settings "Chronione
+prace", MOD panel "Chronione prace", info panel section "Frakcje i chronione prace"
+(proofread by Qwen).
+
+Tested on a local docker stack: requests/accept/decline + 24 h re-ask wait, officer and kick
+rights, template check + protect + 24 h change wait, cooldowns (damage 100 s on a 10 s base,
+repair 3 s, own rework 25 s), stacked damage → penalty on the next cooldown and no stack refill,
+undo removes the penalty and the damage row, griefing report, lapse + reactivate, staff assign
+from canvas with --only-members, overlap refusal, browser outlines/repair marks/warning/profile/
+MOD panel.
+
+Known limits:
+- A pending penalty from stacked damage lives in memory; a backend restart drops it.
+- Pxls fires pointerup and mouseup for one click; the warning ignores the twin (< 50 ms).
+
+Rollout (keep the canvas paused until done):
+1. Ship backend + web (`ship-pixelki.sh all`); roles-reference.conf must be pushed (new
+   `protection.manage`).
+2. For each faction, staff pick its area: `pixelki protect assign <TAG> x1 y1 x2 y2
+   --only-members` (shows what it would protect), then the same with `--yes`. Works over
+   200×200 need `--force` or a smaller box.
+3. `pixelki protect` to review, then unpause.

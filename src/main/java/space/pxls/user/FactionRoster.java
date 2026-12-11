@@ -3,7 +3,6 @@ package space.pxls.user;
 import org.jdbi.v3.core.Jdbi;
 import space.pxls.App;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,9 +28,10 @@ public final class FactionRoster {
     /** After a decline the player can ask the same faction again after this long. */
     public static final long DECLINE_WAIT_SECONDS = 24 * 3600;
 
-    public record Member(int uid, String name, String role, Instant joinedAt, int pixelsAllTime) {}
+    public record Member(int uid, String name, String role, long joinedAt, int pixelsAllTime) {}
 
-    public record Request(int fid, int uid, String name, Instant createdAt, String status, int pixelsAllTime) {}
+    /** createdAt: epoch ms (for a decline, the time of the decision). */
+    public record Request(int fid, int uid, String name, long createdAt, String status, int pixelsAllTime) {}
 
     private FactionRoster() {}
 
@@ -78,7 +78,7 @@ public final class FactionRoster {
             .bind("fid", fid)
             .map((rs, ctx) -> new Member(rs.getInt(1), rs.getString(2),
                 rs.getInt(1) == owner ? OWNER : rs.getString(3),
-                rs.getTimestamp(4).toInstant(), rs.getInt(5)))
+                rs.getTimestamp(4).getTime(), rs.getInt(5)))
             .list());
     }
 
@@ -105,7 +105,7 @@ public final class FactionRoster {
                 "SELECT r.fid, r.uid, u.username, r.created_at, r.status, u.pixel_count_alltime FROM faction_join_request r" +
                 " JOIN users u ON u.id = r.uid WHERE r.fid = :fid AND r.status = 'pending' ORDER BY r.created_at")
             .bind("fid", fid)
-            .map((rs, ctx) -> new Request(rs.getInt(1), rs.getInt(2), rs.getString(3), rs.getTimestamp(4).toInstant(), rs.getString(5), rs.getInt(6)))
+            .map((rs, ctx) -> new Request(rs.getInt(1), rs.getInt(2), rs.getString(3), rs.getTimestamp(4).getTime(), rs.getString(5), rs.getInt(6)))
             .list());
     }
 
@@ -116,7 +116,7 @@ public final class FactionRoster {
                 "SELECT r.fid, r.uid, u.username, r.created_at, r.status, u.pixel_count_alltime FROM faction_join_request r" +
                 " JOIN users u ON u.id = r.uid WHERE r.uid = :uid AND r.status = 'pending' ORDER BY r.created_at")
             .bind("uid", uid)
-            .map((rs, ctx) -> new Request(rs.getInt(1), rs.getInt(2), rs.getString(3), rs.getTimestamp(4).toInstant(), rs.getString(5), rs.getInt(6)))
+            .map((rs, ctx) -> new Request(rs.getInt(1), rs.getInt(2), rs.getString(3), rs.getTimestamp(4).getTime(), rs.getString(5), rs.getInt(6)))
             .list());
     }
 
@@ -127,7 +127,7 @@ public final class FactionRoster {
             .bind("fid", fid).bind("uid", uid)
             .map((rs, ctx) -> new Request(rs.getInt(1), rs.getInt(2), rs.getString(3),
                 // for a decline, created_at is replaced by the decision time (used for the wait)
-                (rs.getTimestamp(7) != null && "declined".equals(rs.getString(5)) ? rs.getTimestamp(7) : rs.getTimestamp(4)).toInstant(),
+                (rs.getTimestamp(7) != null && "declined".equals(rs.getString(5)) ? rs.getTimestamp(7) : rs.getTimestamp(4)).getTime(),
                 rs.getString(5), rs.getInt(6)))
             .findOne());
     }
@@ -136,7 +136,7 @@ public final class FactionRoster {
     public static long secondsUntilMayAsk(int fid, int uid) {
         return find(fid, uid)
             .filter(r -> r.status().equals("declined"))
-            .map(r -> Math.max(0, DECLINE_WAIT_SECONDS - (Instant.now().getEpochSecond() - r.createdAt().getEpochSecond())))
+            .map(r -> Math.max(0, DECLINE_WAIT_SECONDS - (System.currentTimeMillis() - r.createdAt()) / 1000))
             .orElse(0L);
     }
 

@@ -176,7 +176,7 @@ public class WebHandler {
                                     } else {
                                         FactionRoster.request(fid, user.getId());
                                         notifyManagers(faction, String.format("%s prosi o dołączenie do frakcji %s. Zdecyduj w profilu, w zakładce Frakcje.", user.getName(), faction.getName()));
-                                        sendObj(200, exchange, Map.of("status", "requested"));
+                                        send(200, exchange, "requested");
                                     }
                                 }
                             } else {
