@@ -380,6 +380,11 @@ public class UndertowServer {
         return this.authedUsers;
     }
 
+    /** People with the canvas open: signed-in players (once each) plus guest connections. */
+    public int getOnlineCount() {
+        return authedUsers.size() + getPacketHandler().getGuestConnections();
+    }
+
     public int getNonIdledUsersCount() {
         int nonIdles = 0;
         for (User value : App.getServer().getAuthedUsers().values()) {

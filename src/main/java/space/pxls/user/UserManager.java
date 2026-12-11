@@ -141,7 +141,7 @@ public class UserManager {
     private void refusedAtSignUp(User user, String refusedName, WordFilter.NameVerdict verdict) {
         String note = "Filtr nazw: konto zgłosiło się jako „" + refusedName + "” (słowo „" + verdict.term() + "”). Nazwa zmieniona na " + user.getName();
         if (verdict.isSlur()) {
-            Chatban.PERMA(user, null, "Zasada nr 1: Nienawistne/obraźliwe wypowiedzi lub symbole (nazwa konta)", false, 0, false).commit();
+            Chatban.PERMA(user, null, space.pxls.user.BanRules.reason(space.pxls.user.BanRules.CANVAS_HATE, "Obraźliwa nazwa konta."), false, 0, false).commit();
             note += ", czat wyłączony na stałe.";
             Integer rid = App.getDatabase().insertServerReport(user.getId(), note);
             if (rid != null) App.getServer().broadcastToStaff(new ServerReceivedReport(rid, ServerReceivedReport.REPORT_TYPE_CANVAS));
