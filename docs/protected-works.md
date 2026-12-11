@@ -1,0 +1,132 @@
+# Protected works and faction join requests (design)
+
+Status: draft for review by staff, 2026-12-11. Nothing built yet. Pixelki is paused while this is
+decided (`pixelki pause`).
+
+## Why
+
+The canvas rules allow painting over anyone's pixels. On 10-11.12 a 36-member faction (AB) covered
+the middle of a 7-member faction's (AUU) finished wolf art with its own drawing (1,771 pixels in one
+night). Right after, a throwaway account (antyanty1) spent three hours dotting and crossing out AB's
+block. Both were allowed by the rules. The small group had no way to defend its art except
+retaliation, and the big group had no cheap way to repair. Players asked for fairer rules (Discord
+tickets 0024-0027).
+
+Goal: a finished work can be defended. Damaging it is slow, repairing it is fast. The canvas stays
+open; nothing is hard-locked.
+
+## Decisions taken (by the user, 2026-12-11)
+
+1. Joining a faction needs acceptance. Players send a request; the owner or an officer accepts it.
+2. Each faction can protect exactly one work, chosen from a template.
+3. Changing the protected work starts a 24 h wait before it can be changed again.
+4. Non-members placing a wrong colour on a protected work get a big cooldown penalty (no hard lock).
+   Repairing (placing the template's colour) is cheap.
+5. At rollout, staff assign one protected area to each faction from the art already on the canvas.
+
+## 1. Faction join requests
+
+Today any player can join any faction in one click (only a faction ban stops it). That makes
+membership meaningless as a basis for protection.
+
+- New: `faction_join_request (fid, uid, created_at, message)` and an officer flag on
+  `faction_membership` (`role`: member / officer; the owner stays in `faction.owner`).
+- "Dołącz" sends a request instead of joining. The owner and officers see pending requests in the
+  faction panel (count badge) and accept or decline. The player gets a notification either way.
+- Owner can make members officers and take it back. Officers can accept/decline and remove plain
+  members; they cannot remove other officers, ban, delete or transfer the faction.
+- Existing members stay members. Pending requests expire after 7 days. A declined player can ask again
+  after 24 h. Faction bans keep working as now (banned players cannot request).
+- Staff can still add or remove anyone (MOD panel / CLI).
+
+## 2. Protected work
+
+One per faction. Stored as:
+
+`protected_work (id, fid, name, x, y, width, height, reference BYTEA, created_by, created_at,
+changed_at, status, staff_note)`
+
+`reference` holds one palette index per cell of the box, 255 = not part of the work (transparent in
+the template). The server keeps every active work in an in-memory grid (cell → work id + colour) so
+the placement check costs nothing per pixel.
+
+### How it changes placing
+
+For a placement on a cell that belongs to an active protected work:
+
+| Who / what | Cooldown |
+|---|---|
+| Correct colour (repair), anyone | base × **repair multiplier** (default 0.25), replaces the 2.5× overwrite multiplier |
+| Wrong colour, member of the owning faction | normal rules (the faction may rework its own art) |
+| Wrong colour, anyone else | base × **damage multiplier** (default 10), replaces the 2.5× overwrite multiplier; also uses up all stacked pixels |
+
+"Member" = member for at least 24 h (so a fresh accepted member cannot be planted to grief). Both
+multipliers, the 24 h and the stack rule live in `pxls.conf` (`protection { ... }`).
+
+Undo within 5 s refunds as today. Staff (`board.cooldown.ignore`) are unaffected.
+
+### Choosing and changing the work (by the faction)
+
+- Owner or officer picks one of the faction's shared templates (`#tpl` links) and its position.
+- The server checks before accepting:
+  - size: at most `protection.maxCells` cells (default 10,000, i.e. 100×100) and inside the canvas;
+  - finished: at least 80% of the reference cells already show the right colour;
+  - theirs: at least 60% of the matching cells were placed by members of the faction (from
+    `pixels`), so nobody protects art they took over or someone else's work;
+  - no overlap with another faction's active protected work.
+- Accepted: the work becomes active at once and everyone online sees the new outline.
+- Changing or removing it starts a 24 h wait (`changed_at`) before the next change. Staff can lift it.
+
+### Rollout: staff assign the first works
+
+Before the canvas reopens, staff mark one area per faction from the current canvas, without
+templates:
+
+- CLI `pixelki protect assign <faction tag> <x1> <y1> <x2> <y2> [--name …] [--only-members]`
+  (also a MOD panel dialog). The reference is the current canvas in the box; `--only-members` keeps
+  only cells whose current pixel was placed by a faction member (the rest = 255).
+- The same size and overlap limits apply; staff can override them.
+- Staff agree the areas with each faction owner first (Discord). Whether to restore anything first
+  (e.g. AUU's wolf) is a separate decision.
+
+### Lapsing
+
+A work that stays under 50% correct for 24 h stops being protected (status `lapsed`), so abandoned
+art can be reused. The faction can re-activate it after repairing (same checks, no 24 h wait for the
+same work).
+
+## 3. What players see
+
+- Canvas setting "Pokaż chronione prace": outlines of protected works with the faction tag.
+- Pixel lookup: "Chroniona praca: <name> (<faction>)".
+- Before a wrong-colour placement on someone else's protected work: a warning with the cooldown it will
+  cost (shown once per work per session, then the cursor tint keeps reminding).
+- Faction panel: the protected work, its condition (% correct), a damage list (who, when, how many
+  pixels, last 48 h) and a "Napraw" template overlay that shows only the wrong cells.
+- Info panel: the rules text gets a section about protected works.
+
+## 4. Staff
+
+- MOD panel "Chronione prace": list (faction, size, condition, last change), assign, edit box, remove,
+  lift the 24 h wait, notes. Every action in the admin log.
+- Griefing report: an account whose last 50 placements are mostly damage on protected works and
+  that has built nothing of its own gets an automatic report in Zgłoszenia (would have flagged
+  antyanty1 after a few minutes).
+- `pixelki protect list|show|assign|remove|unlock` in the CLI.
+
+## 5. Rules text to add (to be written in Polish and proofread)
+
+- Each faction can protect one finished work. Damaging someone else's protected work costs a much
+  longer cooldown; repairing is fast.
+- Griefing without building anything, and messages aimed at a player or group on the canvas, break
+  the rules (new point; covers the antyanty1 case in future).
+
+## Open questions
+
+1. Default numbers: damage ×10, repair ×0.25, max 10,000 cells, 80% finished, 60% theirs, lapse after
+   24 h under 50%. OK as a start?
+2. Solo artists: protection is per faction; a solo artist can make a one-person faction. Is that
+   enough?
+3. Restore anything before reopening (AUU's wolf), or start from the canvas as it is?
+4. Existing open reports (antyanty1 and the AB/AUU tickets): close as "no violation of the rules at
+   the time" with a reply pointing to the new system?
