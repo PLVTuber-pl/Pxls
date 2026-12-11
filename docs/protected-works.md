@@ -127,12 +127,12 @@ same work).
 - Griefing without building anything, and messages aimed at a player or group on the canvas, break
   the rules (new point; covers the antyanty1 case in future).
 
-## Open questions
+## Settled 2026-12-11 (the user)
 
-1. Default numbers: damage ×10, repair ×0.25, box at most 200×200 (decided), 80% finished, 60% theirs, lapse after
-   24 h under 50%. OK as a start?
-2. Solo artists: protection is per faction; a solo artist can make a one-person faction. Is that
-   enough?
-3. Restore anything before reopening (AUU's wolf), or start from the canvas as it is?
-4. Existing open reports (antyanty1 and the AB/AUU tickets): close as "no violation of the rules at
-   the time" with a reply pointing to the new system?
+1. Defaults stay: damage ×10, repair ×0.25, box at most 200×200, 80% finished, 60% by members,
+   lapse after 24 h under 50%.
+2. Solo artists make a one-person faction; no separate solo protection.
+3. Nothing is restored before reopening (AUU's wolf stays as it is; the owners can repair it).
+4. The antyanty1 reports and the AB/AUU tickets get closed as "no violation of the rules at the
+   time" with a reply pointing to the new system, after it is built. The canvas stays paused and
+   nobody is answered until then.
