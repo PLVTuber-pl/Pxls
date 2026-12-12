@@ -101,7 +101,7 @@ templates:
 
 ### Lapsing
 
-Approved by the user 2026-12-11. A work that stays under 50% correct for 24 h stops being protected (status `lapsed`), so abandoned
+Approved by the user 2026-12-11. A work that stays under 60% correct (50% until 2026-12-12) for 24 h stops being protected (status `lapsed`), so abandoned
 art can be reused. The faction can re-activate it after repairing (same checks, no 24 h wait for the
 same work).
 
@@ -134,7 +134,7 @@ same work).
 ## Settled 2026-12-11 (the user)
 
 1. Defaults stay: damage ×10, repair ×0.25, box at most 200×200, 80% finished, template by a member,
-   lapse after 24 h under 50%.
+   lapse after 24 h under 50% (60% since 2026-12-12).
 2. Solo artists make a one-person faction; no separate solo protection.
 3. Nothing is restored before reopening (AUU's wolf stays as it is; the owners can repair it).
 4. The antyanty1 reports and the AB/AUU tickets get closed as "no violation of the rules at the

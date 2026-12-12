@@ -42,7 +42,7 @@ import java.util.concurrent.TimeUnit;
  * does not refill during a penalty (see PacketHandler / User).
  *
  * Every minute the condition (share of cells in the right colour) of each work is measured.
- * Under lapseBelow (50%) for lapseAfter (24 h), the work lapses: no longer enforced, the
+ * Under lapseBelow (60%) for lapseAfter (24 h), the work lapses: no longer enforced, the
  * faction may re-activate it after repairing. A faction with more active works than its
  * allowance for overLimitAfter (24 h; members left) loses its newest extra works the same way.
  */
@@ -176,7 +176,7 @@ public final class ProtectionManager {
     public static int worksBase() { return Math.max(1, num("protection.worksBase", 1)); }
     public static int membersPerExtraWork() { return Math.max(1, num("protection.membersPerExtraWork", 10)); }
     public static long overLimitAfterSeconds() { return secs("protection.overLimitAfter", 24 * 3600); }
-    public static double lapseBelow() { return dbl("protection.lapseBelow", 0.5); }
+    public static double lapseBelow() { return dbl("protection.lapseBelow", 0.6); }
     public static long lapseAfterSeconds() { return secs("protection.lapseAfter", 24 * 3600); }
     static int griefWindow() { return num("protection.grief.window", 30); }
     static int griefDamage() { return num("protection.grief.damage", 25); }
