@@ -12,6 +12,7 @@ import kong.unirest.json.JSONObject;
 import space.pxls.App;
 import space.pxls.data.DBChatMessage;
 import space.pxls.data.DBPixelPlacementFull;
+import space.pxls.data.DBWarning;
 import space.pxls.server.packets.chat.*;
 import space.pxls.server.packets.socket.*;
 import space.pxls.user.Faction;
@@ -108,6 +109,11 @@ public class PacketHandler {
             // PLVTuber: answers to the player's reports they have not dismissed yet
             var feedback = App.getDatabase().getUnseenReportFeedback(user.getId());
             if (!feedback.isEmpty()) server.send(channel, new ServerReportFeedback(feedback));
+            // PLVTuber: warnings they have not confirmed yet (after the answers, so on top)
+            var warnings = App.getDatabase().getUnseenWarnings(user.getId());
+            if (!warnings.isEmpty()) {
+                server.send(channel, new ServerWarnings(warnings.stream().map(DBWarning::toPlayerView).toList()));
+            }
             user.flagForCaptcha();
             server.addAuthedUser(user);
 

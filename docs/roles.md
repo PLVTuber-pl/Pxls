@@ -93,6 +93,7 @@ roleID {
 | `user.ratelimits.bypass` | | Bypass rate limits | staff |
 | `user.shadowban` | `/admin/shadowban` | Shadow-ban users | staff |
 | `user.unban` | `/admin/unban` | Unban users | staff |
+| `user.warn` | `/admin/warnings/add`, `/admin/warnings/withdraw` | Give a player a stored warning they must confirm, or take one back (reading them needs `reports.view`) | trialmod |
 
 ### Faction
 
