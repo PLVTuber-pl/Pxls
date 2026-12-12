@@ -52,6 +52,7 @@ public class UndertowServer {
     private final ApiTokensHandler apiTokensHandler = new ApiTokensHandler();
     private final StaffActionsHandler staffActions = new StaffActionsHandler();
     private final IpBansHandler ipBansHandler = new IpBansHandler();
+    private final WarningsHandler warningsHandler = new WarningsHandler();
     private final TemplatesHandler templatesHandler = new TemplatesHandler();
     private final space.pxls.protection.ProtectionHandler protection = new space.pxls.protection.ProtectionHandler();
     private ConcurrentHashMap<Integer, User> authedUsers = new ConcurrentHashMap<Integer, User>();
@@ -88,6 +89,7 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/report", "board.report", webHandler::report)
                 .addPermGatedPrefixPath("/reportChat", "chat.report", webHandler::chatReport)
                 .addPermGatedPrefixPath("/reports/seen", "board.report", reportsHandler::seen)
+                .addPermGatedPrefixPath("/warnings/seen", "user.profile", new AllowedMethodsHandler(warningsHandler::seen, Methods.POST))
                 .addPermGatedPrefixPath("/whoami", "user.auth", webHandler::whoami)
                 .addPermGatedPrefixPath("/users", "user.online", webHandler::users)
                 .addPermGatedPrefixPath("/api/v1/stats", "board.info", new StatsHandler()::handle)
@@ -116,6 +118,9 @@ public class UndertowServer {
                 .addPermGatedPrefixPath("/admin/templates/hide", "templates.moderate", new AllowedMethodsHandler(templatesHandler::hide, Methods.POST))
                 .addPermGatedPrefixPath("/admin/templates/restore", "templates.moderate", new AllowedMethodsHandler(templatesHandler::restore, Methods.POST))
                 .addPermGatedPrefixPath("/admin/templates", "templates.moderate", new AllowedMethodsHandler(templatesHandler::adminList, Methods.GET))
+                .addPermGatedPrefixPath("/admin/warnings/add", "user.warn", new AllowedMethodsHandler(warningsHandler::add, Methods.POST))
+                .addPermGatedPrefixPath("/admin/warnings/withdraw", "user.warn", new AllowedMethodsHandler(warningsHandler::withdraw, Methods.POST))
+                .addPermGatedPrefixPath("/admin/warnings", "reports.view", new AllowedMethodsHandler(warningsHandler::list, Methods.GET))
                 .addPermGatedPrefixPath("/admin/alert", "user.alert", new AllowedMethodsHandler(staffActions::alert, Methods.POST))
                 .addPermGatedPrefixPath("/admin/roles", "user.roles", staffActions::roles)
                 .addPermGatedPrefixPath("/admin/history", "board.history", new AllowedMethodsHandler(staffActions::history, Methods.GET))

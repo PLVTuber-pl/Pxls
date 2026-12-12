@@ -36,7 +36,13 @@ Players
                                           default 6), painted-over pixels included
   history <x1> <y1> <x2> <y2>             the same for a box  [--since 2d] [--by nick]
                                           [--limit 500] [--pixels: one line per pixel]
-  alert <nick> <message…>                 pop-up message to the player
+  alert <nick> <message…>                 pop-up message, only seen if they are online now
+
+Warnings  (stored: shown on the canvas until the player confirms, then kept in their profile)
+  warn <nick> <rule id> <message…>        e.g.  warn nick canvas-1 Flaga ze strzałką…
+                                          (rule name is added for you; see "rules")
+  warnings [nick]                         their warnings, or the newest from everyone
+  unwarn <id>                             take back a mistaken warning
 
 Bans  (durations: 30m, 2h, 1d, 7d; --rollback <duration> undoes their recent pixels)
   A ban reason names exactly one rule: start it with a rule id (see "rules"), then the
@@ -566,6 +572,37 @@ const commands = {
     const res = await call('POST', '/admin/unban', { form: { username: args[0], reason: args.slice(1).join(' ') } })
       .catch(e => { throw new CliError(/HTTP 400/.test(e.message) ? `Cannot unban ${args[0]}: no such player.` : e.message); });
     print(flags, res, () => console.log(`Unbanned ${args[0]}.`));
+  },
+
+  async warn(args, flags) {
+    need(args, 3, 'warn <nick> <rule id> <message…>');
+    const rule = args[1].toLowerCase();
+    if (!/^(canvas|chat)-\d+$/.test(rule)) fail(`"${args[1]}" is not a rule id. See: pixelki rules`);
+    const res = await call('POST', '/admin/warnings/add', { form: { username: args[0], rule, message: args.slice(2).join(' ') } });
+    print(flags, res, d => console.log(`Warning #${d.id} saved for ${d.username}. ${d.delivered
+      ? `On their screen now (${d.delivered} open tab${d.delivered === 1 ? '' : 's'}).`
+      : 'They are offline and will see it on their next visit.'}`));
+  },
+
+  async warnings(args, flags) {
+    const res = await call('GET', '/admin/warnings', { query: { username: args[0] } });
+    print(flags, res, d => {
+      if (!d.warnings.length) return console.log(args[0] ? `${args[0]} has no warnings.` : 'No warnings yet.');
+      for (const w of d.warnings) {
+        const state = w.withdrawnAt ? `withdrawn by ${w.withdrawnBy || '?'} ${formatTime(w.withdrawnAt)}`
+          : (w.seenAt ? `confirmed ${formatTime(w.seenAt)}` : 'not confirmed yet');
+        console.log(`  #${w.id}  ${w.username}  ${formatTime(w.issuedAt)}  by ${w.issuedBy || '?'}  [${state}]`);
+        console.log(`      ${w.ruleLabel}. ${String(w.message).replace(/\s+/g, ' ')}`);
+      }
+    });
+  },
+
+  async unwarn(args, flags) {
+    need(args, 1, 'unwarn <id>');
+    const id = args[0].replace(/^#/, '');
+    if (!/^\d+$/.test(id)) fail(`"${args[0]}" is not a warning id (see pixelki warnings).`);
+    const res = await call('POST', '/admin/warnings/withdraw', { form: { id } });
+    print(flags, res, d => console.log(`Warning #${d.id} to ${d.username} withdrawn.`));
   },
 
   async chatban(args, flags) {

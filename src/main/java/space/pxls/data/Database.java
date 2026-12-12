@@ -308,6 +308,15 @@ public class Database {
                 "CREATE INDEX IF NOT EXISTS _reports_reply_unseen ON reports (who) WHERE NOT reply_seen;" +
                 "CREATE INDEX IF NOT EXISTS _chat_reports_reply_unseen ON chat_reports (initiator) WHERE NOT reply_seen;")
                 .execute();
+            // PLVTuber: warnings staff gave players (WarningsHandler). seen_at = the player
+            // confirmed it; withdrawn_at = staff took it back, so it no longer counts.
+            handle.createUpdate(
+                "CREATE TABLE IF NOT EXISTS warnings (" +
+                " id SERIAL PRIMARY KEY, uid INT NOT NULL, rule TEXT NOT NULL, rule_label TEXT NOT NULL," +
+                " message TEXT NOT NULL, issued_by INT NOT NULL, issued_at BIGINT NOT NULL," +
+                " seen_at BIGINT, withdrawn_at BIGINT, withdrawn_by INT);" +
+                "CREATE INDEX IF NOT EXISTS _warnings_uid ON warnings (uid, id);")
+                .execute();
             // PLVTuber: every chat message the word filter stopped (space.pxls.filter). Slur hits
             // within the strike window decide how long the automatic chat ban is.
             handle.createUpdate(
@@ -2830,6 +2839,77 @@ public class Database {
                 .mapTo(Integer.class)
                 .findOne()
                 .orElse(0));
+    }
+
+    private static final String WARNING_SQL =
+        "SELECT w.*, u.username, i.username AS issued_by_name, b.username AS withdrawn_by_name FROM warnings w" +
+        " JOIN users u ON u.id = w.uid LEFT JOIN users i ON i.id = w.issued_by LEFT JOIN users b ON b.id = w.withdrawn_by";
+
+    /** PLVTuber: stores a warning for a player. @return its ID. */
+    public int createWarning(int uid, String rule, String ruleLabel, String message, int issuedBy) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "INSERT INTO warnings (uid, rule, rule_label, message, issued_by, issued_at)" +
+                " VALUES (:uid, :rule, :label, :message, :by, EXTRACT(EPOCH FROM NOW()))")
+                .bind("uid", uid)
+                .bind("rule", rule)
+                .bind("label", ruleLabel)
+                .bind("message", message)
+                .bind("by", issuedBy)
+                .executeAndReturnGeneratedKeys("id")
+                .mapTo(Integer.class)
+                .one());
+    }
+
+    public Optional<DBWarning> getWarning(int id) {
+        return jdbi.withHandle(handle -> handle.createQuery(WARNING_SQL + " WHERE w.id = :id")
+                .bind("id", id)
+                .map(new DBWarning.Mapper())
+                .findOne());
+    }
+
+    /** All warnings of one player, newest first, withdrawn ones included. */
+    public List<DBWarning> getWarnings(int uid) {
+        return jdbi.withHandle(handle -> handle.createQuery(WARNING_SQL + " WHERE w.uid = :uid ORDER BY w.id DESC")
+                .bind("uid", uid)
+                .map(new DBWarning.Mapper())
+                .list());
+    }
+
+    /** The newest warnings across all players. */
+    public List<DBWarning> getRecentWarnings(int limit) {
+        return jdbi.withHandle(handle -> handle.createQuery(WARNING_SQL + " ORDER BY w.id DESC LIMIT :limit")
+                .bind("limit", limit)
+                .map(new DBWarning.Mapper())
+                .list());
+    }
+
+    /** Warnings the player still has to confirm, oldest first. */
+    public List<DBWarning> getUnseenWarnings(int uid) {
+        return jdbi.withHandle(handle -> handle.createQuery(
+                WARNING_SQL + " WHERE w.uid = :uid AND w.seen_at IS NULL AND w.withdrawn_at IS NULL ORDER BY w.id")
+                .bind("uid", uid)
+                .map(new DBWarning.Mapper())
+                .list());
+    }
+
+    /** The player confirmed one of their warnings. @return false when there was nothing to confirm. */
+    public boolean markWarningSeen(int uid, int id) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "UPDATE warnings SET seen_at = EXTRACT(EPOCH FROM NOW())" +
+                " WHERE id = :id AND uid = :uid AND seen_at IS NULL AND withdrawn_at IS NULL")
+                .bind("id", id)
+                .bind("uid", uid)
+                .execute()) > 0;
+    }
+
+    /** Staff took a warning back. @return false when it does not exist or already was. */
+    public boolean withdrawWarning(int id, int staff) {
+        return jdbi.withHandle(handle -> handle.createUpdate(
+                "UPDATE warnings SET withdrawn_at = EXTRACT(EPOCH FROM NOW()), withdrawn_by = :staff" +
+                " WHERE id = :id AND withdrawn_at IS NULL")
+                .bind("id", id)
+                .bind("staff", staff)
+                .execute()) > 0;
     }
 
     private static final String REPORT_FEEDBACK_SQL =

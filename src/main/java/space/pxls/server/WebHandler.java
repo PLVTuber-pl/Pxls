@@ -1904,9 +1904,13 @@ public class WebHandler {
             var maxFactionNameLength = App.getConfig().getInt("factions.maxNameLength");
             var canvasReports = App.getDatabase().getCanvasReportsFromUser(user.getId()).stream().map(DBCanvasReport::toProfileReport).toList();
             var chatReports = App.getDatabase().getChatReportsFromUser(user.getId()).stream().map(DBChatReport::toProfileReport).toList();
+            var warnings = App.getDatabase().getWarnings(user.getId()).stream()
+                .filter(w -> w.withdrawnAt == 0)
+                .map(DBWarning::toPlayerView)
+                .toList();
             var userKeys = App.getDatabase().getUserKeys(user.getId());
 
-            var profileResponse = new ProfileResponse(userProfile, selfProfileMinimal, palette, newFactionMinPixels, maxFactionTagLength, maxFactionNameLength, canvasReports, chatReports, snipMode, userKeys);
+            var profileResponse = new ProfileResponse(userProfile, selfProfileMinimal, palette, newFactionMinPixels, maxFactionTagLength, maxFactionNameLength, canvasReports, chatReports, warnings, snipMode, userKeys);
 
             exchange.getResponseSender().send(App.getGson().toJson(profileResponse));
         } else {

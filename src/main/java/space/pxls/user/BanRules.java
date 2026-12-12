@@ -53,6 +53,12 @@ public final class BanRules {
         return rule.label() + ". " + Character.toUpperCase(d.charAt(0)) + d.substring(1);
     }
 
+    public static Optional<Rule> byId(String id) {
+        if (id == null) return Optional.empty();
+        String wanted = id.trim();
+        return ALL.stream().filter(rule -> rule.id().equals(wanted)).findFirst();
+    }
+
     public static Optional<Rule> ruleOf(String reason) {
         if (reason == null) return Optional.empty();
         String r = reason.trim();
